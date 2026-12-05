@@ -195,8 +195,7 @@ void bigfloat_add(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
       if (_bigfloat_ucmp(a, b) > 0) {
         _bigfloat_usub(target, a, b, p);
       } else { //  this < x
-        _bigfloat_usub(target, b, a, p);
-        bigfloat_neg(target);
+        _bigfloat_usub(target, b, a, p); // takes the sign of b
       }
     }
 
