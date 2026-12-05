@@ -13,6 +13,7 @@
 #include "bigfloat.h"
 #include "mul.h"
 #include "bench.h"
+#include "xalloc.h"
 
 ////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////
@@ -150,7 +151,7 @@ void e(size_t digits){
   // We add 1 byte for the null terminator and 21 for overflows
   // We write 9 bytes at a time and stop when shit gets too large.
   // So just malloc a bit more and truncate, because I'm lazy.
-  char *out = (char*) malloc(output_len+22);
+  char *out = (char*) xmalloc(output_len+22);
   size_t len = bigfloat_to_string(out, P, output_len, 16);
   dump_to_file("e-hex.txt", out, len);
   task_end(1);

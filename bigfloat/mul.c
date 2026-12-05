@@ -10,6 +10,7 @@
 #include "mul.h"
 
 #include <math.h>
+#include "xalloc.h"
 
 #define BASECASE_THRESH 400
 #define KARATZUBA_THRESH 2500
@@ -152,11 +153,11 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
 
   while(1) {
     //  Allocate FFT arrays
-    complex double *Ta = (complex double*)_mm_malloc(length * sizeof(complex double), 32);
+    complex double *Ta = (complex double*)xmalloc_aligned(length * sizeof(complex double));
     complex double *Tb = NULL;
 
     if(needB) {
-      Tb = (complex double*)_mm_malloc(length * sizeof(complex double), 32);
+      Tb = (complex double*)xmalloc_aligned(length * sizeof(complex double));
     }
 
     //  Convert Numbers to FFT
@@ -216,7 +217,7 @@ void _basecase_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *B
   char inplaceOverride = (CT == AT || CT == BT);
 
   if(inplaceOverride) {
-    uint32_t* PT = malloc(CL*sizeof(uint32_t));
+    uint32_t* PT = xmalloc(CL*sizeof(uint32_t));
     _basecase_mul(PT, CL, AT, AL, BT, BL);
     memcpy(CT, PT, CL*sizeof(uint32_t));
     free(PT);
@@ -353,7 +354,7 @@ void _karatzuba_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *
   char inplaceOverride = (CT == AT || CT == BT);
 
   if(inplaceOverride) {
-    uint32_t* PT = malloc(CL*sizeof(uint32_t));
+    uint32_t* PT = xmalloc(CL*sizeof(uint32_t));
     _karatzuba_mul(PT, CL, AT, AL, BT, BL);
     memcpy(CT, PT, CL*sizeof(uint32_t));
     free(PT);
@@ -428,11 +429,11 @@ void _karatzuba_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *
 // We allocate the buffers in once piece in production mode, because malloc is expensive.
 #ifdef DEBUG
   size_t    T0L = max(AHiL, ALoL)+1;  // AHi+ALo (AHi: len AL-SL, ALo: len SL, SL<AL-SL)
-  uint32_t* T0 = malloc(T0L*sizeof(uint32_t));
+  uint32_t* T0 = xmalloc(T0L*sizeof(uint32_t));
   size_t    T1L = max(BHiL, BLoL)+1; // equiv to A
-  uint32_t* T1 = malloc(T1L*sizeof(uint32_t));
+  uint32_t* T1 = xmalloc(T1L*sizeof(uint32_t));
   size_t    T2L = T0L+T1L;  // will contain T0*T1
-  uint32_t* T2 = malloc(T2L*sizeof(uint32_t));
+  uint32_t* T2 = xmalloc(T2L*sizeof(uint32_t));
 #else
   size_t    T0L = max(AHiL, ALoL)+1;  // AHi+ALo (AHi: len AL-SL, ALo: len SL, SL<AL-SL)
   size_t    T1L = max(BHiL, BLoL)+1; // equiv to A
@@ -581,7 +582,7 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
 
     //  Allocate mantissa. Always a new one: the target may be one of the
     //  operands, whose words are still needed while the product is built.
-    uint32_t *CT = (uint32_t*) malloc(sizeof(uint32_t)*CL);
+    uint32_t *CT = (uint32_t*) xmalloc(sizeof(uint32_t)*CL);
 
     if(CL == 2) {
       // Fast path for really small multiplications

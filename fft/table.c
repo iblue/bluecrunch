@@ -9,6 +9,7 @@
 #include <immintrin.h> // More Magic!
 #include "fft.h"
 #include "intrinsic.h"
+#include "xalloc.h"
 
 #ifndef M_PI
 #define M_PI       3.14159265358979323846
@@ -190,7 +191,7 @@ void _build_table(size_t length) {
   length /= 2;
 
   //  Build the sub-table.
-  complex double *sub_table = (complex double*)_mm_malloc(length*sizeof(complex double), 32);
+  complex double *sub_table = (complex double*)xmalloc_aligned(length*sizeof(complex double));
 
   #pragma omp taskloop
   for(size_t c = 0; c < length; c++) {

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "bigfloat.h"
+#include "xalloc.h"
 
 #define max(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
 #define min(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a < _b ? _a : _b; })
@@ -88,7 +89,7 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
 
   //  Allocate mantissa. Always a new one: the target may be one of the operands,
   //  which have to stay intact while the result is built.
-  uint32_t *coef = (uint32_t*) malloc(sizeof(uint32_t)*(TL + 1));
+  uint32_t *coef = (uint32_t*) xmalloc(sizeof(uint32_t)*(TL + 1));
 
   //  Add
   int64_t start = bot;
@@ -140,7 +141,7 @@ void _bigfloat_usub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
     }
 
     //  Always a new mantissa, see _bigfloat_uadd
-    uint32_t *coef = (uint32_t*) malloc(sizeof(uint32_t)*(TL + 1));
+    uint32_t *coef = (uint32_t*) xmalloc(sizeof(uint32_t)*(TL + 1));
 
     //  Subtract
     int64_t start = bot;

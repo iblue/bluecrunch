@@ -11,6 +11,7 @@
 
 #include "fft.h"
 #include "bigfloat.h"
+#include "xalloc.h"
 
 void bigfloat_rcp(bigfloat_t target, const bigfloat_t a, size_t p) {
   //  Compute reciprocal using Newton's Method.
@@ -60,7 +61,7 @@ void bigfloat_rcp(bigfloat_t target, const bigfloat_t a, size_t p) {
 
     target->sign = a->sign;
 
-    target->coef = (uint32_t*)malloc(sizeof(uint32_t)*2);
+    target->coef = (uint32_t*)xmalloc(sizeof(uint32_t)*2);
     target->coef[0] = (uint32_t)(val64 % UINT32_MAX);
     target->coef[1] = (uint32_t)(val64 / UINT32_MAX);
     target->len = 2;

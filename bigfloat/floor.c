@@ -3,6 +3,7 @@
 #include <string.h>
 #include <malloc.h>
 #include "bigfloat.h"
+#include "xalloc.h"
 
 
 void bigfloat_floor(bigfloat_t target) {
@@ -18,5 +19,5 @@ void bigfloat_floor(bigfloat_t target) {
   target->len -= shift;
   target->exp = 0;
   memmove(target->coef, target->coef+shift, sizeof(uint32_t)*target->len);
-  target->coef = (uint32_t*) realloc(target->coef, sizeof(uint32_t)*target->len);
+  target->coef = (uint32_t*) xrealloc(target->coef, sizeof(uint32_t)*target->len);
 }
