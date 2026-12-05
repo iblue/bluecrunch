@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 //  SIMD
 #include <malloc.h>
@@ -85,16 +86,9 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
     TL = p;
   }
 
-  //  Allocate mantissa
-  //  Allocate mantissa
-  if(target->coef == a->coef || target->coef == b->coef) {
-    // In-place subtraction
-    if(TL+1 > target->len) {
-      target->coef = (uint32_t*) realloc(target->coef, sizeof(uint32_t)*(TL + 1));
-    }
-  } else {
-    target->coef = (uint32_t*) malloc(sizeof(uint32_t)*(TL + 1));
-  }
+  //  Allocate mantissa. Always a new one: the target may be one of the operands,
+  //  which have to stay intact while the result is built.
+  uint32_t *coef = (uint32_t*) malloc(sizeof(uint32_t)*(TL + 1));
 
   //  Add
   int64_t start = bot;
@@ -107,11 +101,13 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
       word -= 0x100000000;
       carry = 1;
     }
-    target->coef[c] = word;
+    coef[c] = word;
   }
 
   //  Compute basic fields.
   target->sign  = a->sign;
+  free(target->coef);
+  target->coef  = coef;
   target->exp   = start;
   target->len   = (uint32_t)TL;
 
@@ -143,15 +139,8 @@ void _bigfloat_usub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
         TL = p;
     }
 
-    //  Allocate mantissa
-    if(target->coef == a->coef || target->coef == b->coef) {
-      // In-place subtraction
-      if(TL+1 > target->len) {
-        target->coef = (uint32_t*) realloc(target->coef, sizeof(uint32_t)*(TL + 1));
-      }
-    } else {
-      target->coef = (uint32_t*) malloc(sizeof(uint32_t)*(TL + 1));
-    }
+    //  Always a new mantissa, see _bigfloat_uadd
+    uint32_t *coef = (uint32_t*) malloc(sizeof(uint32_t)*(TL + 1));
 
     //  Subtract
     int64_t start = bot;
@@ -164,11 +153,13 @@ void _bigfloat_usub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
             word += 0x100000000;
             carry = 1;
         }
-        target->coef[c] = word;
+        coef[c] = word;
     }
 
     //  Compute basic fields.
     target->sign = a->sign;
+    free(target->coef);
+    target->coef = coef;
     target->exp  = start;
     target->len  = (uint32_t)TL;
 
