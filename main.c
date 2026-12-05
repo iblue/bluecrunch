@@ -68,14 +68,57 @@ size_t e_terms(size_t p) {
   return b + 2;
 }
 
+// Ranges of up to this many terms are summed directly
+#define BSR_BASECASE (32)
+
+// P/Q = sum of a!/k! for k in (a, b], one term at a time: appending the term k
+// to a range takes P to P*k + 1 and Q to Q*k. Doing the short ranges like this
+// saves the allocations of the bottom levels of the recursion.
+static void e_basecase(bigfloat_t P, bigfloat_t Q, uint32_t a, uint32_t b) {
+  // Every factor is below 2^32, so it adds one word at most
+  size_t capacity = b - a + 1;
+  bigfloat_alloc(P, capacity);
+  bigfloat_alloc(Q, capacity);
+
+  uint32_t *p = P->coef;
+  uint32_t *q = Q->coef;
+  size_t plen = 0;
+  size_t qlen = 1;
+  q[0] = 1;
+
+  for(uint64_t k = (uint64_t)a + 1; k <= b; k++) {
+    uint64_t carry = 1; // the "+ 1"
+    for(size_t i=0;i<plen;i++) {
+      carry += (uint64_t)p[i] * k;
+      p[i]   = (uint32_t)carry;
+      carry >>= 32;
+    }
+    if(carry) {
+      p[plen++] = (uint32_t)carry;
+    }
+
+    carry = 0;
+    for(size_t i=0;i<qlen;i++) {
+      carry += (uint64_t)q[i] * k;
+      q[i]   = (uint32_t)carry;
+      carry >>= 32;
+    }
+    if(carry) {
+      q[qlen++] = (uint32_t)carry;
+    }
+  }
+
+  P->len = plen;
+  Q->len = qlen;
+}
+
 void e_BSR(bigfloat_t P, bigfloat_t Q, uint32_t a, uint32_t b) {
 #ifdef DEBUG
   double tstart = wall_clock();
 #endif
 
-  if (b - a == 1){
-    bigfloat_set(P, 1);
-    bigfloat_set(Q, b);
+  if (b - a <= BSR_BASECASE){
+    e_basecase(P, Q, a, b);
     return;
   }
 
