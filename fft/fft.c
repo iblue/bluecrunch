@@ -38,6 +38,60 @@ size_t fft_length(size_t source_length) {
   }
 }
 
+// Factors n and n+1 (n even) of a split table
+static inline __attribute__((always_inline)) __m256d _split_twiddles(const twiddle_split *w, size_t n) {
+  size_t mask = ((size_t)1 << w->shift) - 1;
+  return cmul2(_mm256_load_pd((const double*)&w->lo[n & mask]),
+               _mm256_broadcast_pd((const __m128d*)&w->hi[n >> w->shift]));
+}
+
+// The pass over a whole long transform
+static void _forward_pass_split(complex double *T, size_t half_length) {
+  const twiddle_split *w = &twiddle_splits[table_select(half_length)];
+  for(size_t n = 0; n < half_length; n+=2) {
+    dual_fft_forward_butterfly(_split_twiddles(w, n), (__m256d*)(T+n), (__m256d*)(T+n+half_length));
+  }
+}
+
+static void _inverse_pass_split(complex double *T, size_t half_length) {
+  const twiddle_split *w = &twiddle_splits[table_select(half_length)];
+  for(size_t n = 0; n < half_length; n+=2) {
+    dual_fft_inverse_butterfly(_split_twiddles(w, n), (__m256d*)(T+n), (__m256d*)(T+n+half_length));
+  }
+}
+
+// The pass with all factors stored
+static inline __attribute__((always_inline)) void _forward_pass_table(complex double *T, size_t half_length) {
+  //  Get local twiddle table.
+  complex double* local_table = twiddle_table[table_select(half_length)];
+
+  for(size_t n = 0; n < half_length-half_length%2; n+=2){
+    //  Grab Twiddle Factors
+    __m256d twiddles0 = _mm256_load_pd((double*)&local_table[n]); // tmp = [r0,i0,r1,i1]
+    dual_fft_forward_butterfly(twiddles0, (__m256d*)(T+n), (__m256d*)(T+n+half_length));
+  }
+  if(half_length%2) {
+    __m128d twiddle = _mm_load_pd((double*)&local_table[half_length-1]);
+    single_fft_forward_butterfly(twiddle, (__m128d*)(T+half_length-1), (__m128d*)(T+half_length-1+half_length));
+  }
+}
+
+static inline __attribute__((always_inline)) void _inverse_pass_table(complex double *T, size_t half_length) {
+  //  Get local twiddle table.
+  complex double* local_table = twiddle_table[table_select(half_length)];
+
+  //  Perform FFT reduction into two halves.
+  for (size_t n = 0; n < half_length-half_length%2; n+=2){
+    //  Grab Twiddle Factors
+    __m256d twiddle = _mm256_load_pd((double*)&local_table[n]); // tmp = [r0,i0,r1,i1]
+    dual_fft_inverse_butterfly(twiddle, (__m256d*)(T+n), (__m256d*)(T+n+half_length));
+  }
+  if(half_length%2) {
+    __m128d twiddle = _mm_load_pd((double*)&local_table[half_length-1]);
+    single_fft_inverse_butterfly(twiddle, (__m128d*)(T+half_length-1), (__m128d*)(T+half_length-1+half_length));
+  }
+}
+
 void _fft_forward(complex double *T, size_t length) {
   /*
   if(length == 8) {
@@ -70,17 +124,10 @@ void _fft_forward(complex double *T, size_t length) {
 
   size_t half_length = length / 2;
 
-  //  Get local twiddle table.
-  complex double* local_table = twiddle_table[table_select(half_length)];
-
-  for(size_t n = 0; n < half_length-half_length%2; n+=2){
-    //  Grab Twiddle Factors
-    __m256d twiddles0 = _mm256_load_pd((double*)&local_table[n]); // tmp = [r0,i0,r1,i1]
-    dual_fft_forward_butterfly(twiddles0, (__m256d*)(T+n), (__m256d*)(T+n+half_length));
-  }
-  if(half_length%2) {
-    __m128d twiddle = _mm_load_pd((double*)&local_table[half_length-1]);
-    single_fft_forward_butterfly(twiddle, (__m128d*)(T+half_length-1), (__m128d*)(T+half_length-1+half_length));
+  if(half_length > FULL_TABLE_MAX) {
+    _forward_pass_split(T, half_length);
+  } else {
+    _forward_pass_table(T, half_length);
   }
 
   if(length >= FFT_THRESHOLD_LENGTH) {
@@ -326,18 +373,10 @@ void _fft_inverse(complex double *T, size_t length) {
     _fft_inverse(T + half_length, half_length);
   }
 
-  //  Get local twiddle table.
-  complex double* local_table = twiddle_table[table_select(half_length)];
-
-  //  Perform FFT reduction into two halves.
-  for (size_t n = 0; n < half_length-half_length%2; n+=2){
-    //  Grab Twiddle Factors
-    __m256d twiddle = _mm256_load_pd((double*)&local_table[n]); // tmp = [r0,i0,r1,i1]
-    dual_fft_inverse_butterfly(twiddle, (__m256d*)(T+n), (__m256d*)(T+n+half_length));
-  }
-  if(half_length%2) {
-    __m128d twiddle = _mm_load_pd((double*)&local_table[half_length-1]);
-    single_fft_inverse_butterfly(twiddle, (__m128d*)(T+half_length-1), (__m128d*)(T+half_length-1+half_length));
+  if(half_length > FULL_TABLE_MAX) {
+    _inverse_pass_split(T, half_length);
+  } else {
+    _inverse_pass_table(T, half_length);
   }
 }
 

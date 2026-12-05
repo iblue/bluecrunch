@@ -2,7 +2,19 @@
 #include <stdint.h>
 #include <complex.h>
 
+// A transform of length n uses the first n/2 roots of unity, stored under the
+// index of that half length. Up to FULL_TABLE_MAX of them are stored in full.
+// Longer sets would take more memory than the transforms themselves leave over,
+// there factor n is hi[n >> shift] * lo[n % (1 << shift)] instead.
+#define FULL_TABLE_MAX ((size_t)1 << 16)
+
+typedef struct {
+  complex double *lo, *hi;
+  int shift;
+} twiddle_split;
+
 extern complex double* twiddle_table[125];
+extern twiddle_split twiddle_splits[125];
 extern int twiddle_table_size;
 
 // Generate twiddle table

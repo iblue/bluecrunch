@@ -150,6 +150,7 @@ size_t lengths[LENGTHS] = {
 };
 
 complex double* twiddle_table[LENGTHS];
+twiddle_split twiddle_splits[LENGTHS];
 int twiddle_table_size = 0;
 
 size_t _table_select(size_t length) {
@@ -186,27 +187,40 @@ size_t table_select(size_t length) {
   return index;
 }
 
-void _build_table(size_t length) {
-  double omega = 2 * M_PI / length;
-  length /= 2;
+// e^(i * omega * c * step) for c in [0, count)
+static complex double* _roots(double omega, size_t count, size_t step) {
+  complex double *roots = (complex double*)xmalloc_aligned(count*sizeof(complex double));
 
-  //  Build the sub-table.
-  complex double *sub_table = (complex double*)xmalloc_aligned(length*sizeof(complex double));
-
-  #pragma omp taskloop
-  for(size_t c = 0; c < length; c++) {
+  #pragma omp taskloop if(count > 4096)
+  for(size_t c = 0; c < count; c++) {
     //  Generate Twiddle Factor
-    double angle = omega * c;
-    complex double twiddle_factor = cos(angle)+I*sin(angle);
-    sub_table[c] = twiddle_factor;
+    double angle = omega * (c * step);
+    roots[c] = cos(angle)+I*sin(angle);
   }
 
+  return roots;
+}
+
+void _build_table(size_t length) {
+  double omega = 2 * M_PI / length;
+  size_t half  = length / 2;
+  size_t index = _table_select(half);
+
 #ifdef DEBUG
-  printf("Pushing table length %ld to index %ld\n", length, _table_select(length));
+  printf("Pushing table length %ld to index %ld\n", half, index);
 #endif
 
-  //  Push into main table.
-  twiddle_table[_table_select(length)] = sub_table;
+  if(half <= FULL_TABLE_MAX) {
+    twiddle_table[index] = _roots(omega, half, 1);
+    return;
+  }
+
+  // Two tables of about the square root of the size, see fft.h
+  twiddle_split *split = &twiddle_splits[index];
+  split->shift = (64 - __builtin_clzl(half)) / 2;
+  size_t block = (size_t)1 << split->shift;
+  split->lo = _roots(omega, block, 1);
+  split->hi = _roots(omega, (half + block - 1) / block, block);
 }
 
 void fft_ensure_table(size_t length) {
@@ -233,5 +247,10 @@ void fft_ensure_table(size_t length) {
 void fft_free_table() {
   for(size_t i=0;i<twiddle_table_size;i++) {
     _mm_free(twiddle_table[i]);
+    _mm_free(twiddle_splits[i].lo);
+    _mm_free(twiddle_splits[i].hi);
+    twiddle_table[i] = NULL;
+    twiddle_splits[i].lo = twiddle_splits[i].hi = NULL;
   }
+  twiddle_table_size = 0;
 }

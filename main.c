@@ -248,11 +248,6 @@ int main(int argc, char *argv[]) {
   size_t p       = digits / 9 + 2;
   size_t fft_len = fft_mul_length(p + p/2 + 16);
 
-  // Cap table sizes.
-  if(fft_len > 100663296) {
-    fft_len = 100663296;
-  }
-
   printf("Configuration:\n");
   printf("Digits:           %ld\n", digits);
   printf("Threads:          %d\n", omp_get_max_threads());

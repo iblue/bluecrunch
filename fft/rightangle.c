@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <x86intrin.h>
 #include "fft.h"
+#include "intrinsic.h"
 #include "xalloc.h"
 
 #ifndef M_PI
@@ -22,14 +23,6 @@
 
 // Below this length a task is not worth its overhead
 #define PARALLEL_THRESHOLD 32768
-
-// Two complex products at once
-static inline __attribute__((always_inline)) __m256d cmul2(__m256d a, __m256d b) {
-  __m256d br = _mm256_movedup_pd(b);        // [br0, br0, br1, br1]
-  __m256d bi = _mm256_permute_pd(b, 0xF);   // [bi0, bi0, bi1, bi1]
-  __m256d as = _mm256_permute_pd(a, 0x5);   // [ai0, ar0, ai1, ar1]
-  return _mm256_addsub_pd(_mm256_mul_pd(a, br), _mm256_mul_pd(as, bi));
-}
 
 // The weights psi^j are the product of two small tables, psi^j =
 // hi[j / block] * lo[j % block], instead of one table as long as the transform.
