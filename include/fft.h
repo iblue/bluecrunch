@@ -22,8 +22,17 @@ void fft_pointwise(complex double*, complex double*, size_t);
 size_t int_to_fft(    complex double*, size_t, const uint32_t*, size_t, int);
 void fft_to_int(const complex double*, size_t,       uint32_t*, size_t, int);
 
-// How far the results of an inverse transform are from integers
-double fft_rounding_error(const complex double*, size_t);
+// Right-angle convolution: a product of 2M points with a transform of length M
+typedef struct {
+  complex double *lo, *hi; // weight tables
+  size_t block, blocks;
+} rac_weights;
+
+void rac_weights_init(rac_weights*, size_t M);
+void rac_weights_free(rac_weights*);
+void rac_load(complex double*, size_t M, const uint32_t*, size_t, int, const rac_weights*);
+double rac_unweight(complex double*, size_t M, const rac_weights*);
+void rac_carry(const complex double*, size_t M, uint32_t*, size_t, int);
 
 // Truncated FFT
 void tft_forward(complex double*, size_t, int);

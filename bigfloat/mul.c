@@ -106,26 +106,38 @@ void bigfloat_mulu(bigfloat_t target, const bigfloat_t a, uint32_t b) {
 // Rounding errors of an FFT multiplication above this are not trusted
 #define FFT_MAX_ROUNDING_ERROR (0.375)
 
-// Widest FFT point (in bits) for which the rounding error of a transform of the
+// Widest point (in bits) for which the worst rounding error of a transform of the
 // given length stays around 0.1 or below. Measured with random operands up to
 // length 3*2^22 and extrapolated above that: one bit less divides the error by
 // about 4, which pays for a transform 4 times as long.
 static int fft_max_bits(size_t length) {
-  if(length <= 4096) return 19;
-  if(length <= 8192) return 18;
+  if(length <= 2048)  return 19;
+  if(length <= 8192)  return 18;
+  if(length <= 24576) return 17;
 
-  int bits = 17;
-  for(size_t limit = 32768; length > limit && bits > 7; limit *= 4) {
+  int bits = 16;
+  for(size_t limit = 65536; length > limit && bits > 7; limit *= 4) {
     bits--;
   }
   return bits;
 }
 
+// Points of `bits` bits in a number of the given length
+static size_t fft_points(size_t words, int bits) {
+  return (32*words + bits-1) / bits;
+}
+
+// Transform length for a product of AL by BL words: every complex value holds
+// two of its points.
+static size_t fft_plan_length(size_t AL, size_t BL, int bits) {
+  size_t length = fft_length((fft_points(AL, bits) + fft_points(BL, bits) + 1) / 2);
+  return length < 4 ? 4 : length; // the loops handle values in pairs
+}
+
 // Picks the bits per point and the transform length to multiply AL by BL words.
 static size_t fft_plan(size_t AL, size_t BL, int *bits_per_point) {
   for(int bits = 19; ; bits--) {
-    size_t points = (32*AL + bits-1)/bits + (32*BL + bits-1)/bits;
-    size_t length = fft_length(points);
+    size_t length = fft_plan_length(AL, BL, bits);
 
     if(bits <= fft_max_bits(length) || bits == 7) {
       *bits_per_point = bits;
@@ -160,11 +172,14 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
       Tb = (complex double*)xmalloc_aligned(length * sizeof(complex double));
     }
 
+    rac_weights weights;
+    rac_weights_init(&weights, length);
+
     //  Convert Numbers to FFT
-    int_to_fft(Ta, length, AT, AL, bits_per_point);
+    rac_load(Ta, length, AT, AL, bits_per_point, &weights);
 
     if(needB) {
-      int_to_fft(Tb, length, BT, BL, bits_per_point);
+      rac_load(Tb, length, BT, BL, bits_per_point, &weights);
     }
 
     if(needB) {
@@ -185,19 +200,20 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
       fft_pointwise(Ta, Ta, length);
     }
 
-    fft_inverse(Ta, length);
-
     if(needB) {
       _mm_free(Tb);
     }
 
+    fft_inverse(Ta, length);
+
     // The result must be (close to) integers. If it is not, the points were too
     // wide for these operands: do it again with narrower ones.
-    double error = fft_rounding_error(Ta, length);
+    double error = rac_unweight(Ta, length, &weights);
+    rac_weights_free(&weights);
 
     if(error <= FFT_MAX_ROUNDING_ERROR) {
       // Convert including carryout
-      fft_to_int(Ta, length, CT, CL, bits_per_point);
+      rac_carry(Ta, length, CT, CL, bits_per_point);
       _mm_free(Ta);
       return bits_per_point;
     }
@@ -211,7 +227,7 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
     fprintf(stderr, "Warning: FFT rounding error %.3f with %d bits per point (%zu words), retrying\n",
       error, bits_per_point, CL);
     bits_per_point--;
-    length = fft_length((32*AL + bits_per_point-1)/bits_per_point + (32*BL + bits_per_point-1)/bits_per_point);
+    length = fft_plan_length(AL, BL, bits_per_point);
   }
 }
 
