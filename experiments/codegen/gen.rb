@@ -1,5 +1,3 @@
-require "byebug"
-
 def outcode(code)
   $outfile.write(code + "\n")
 end
