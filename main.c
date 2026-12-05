@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h> // abort
+#include <string.h>
 #include <malloc.h>
 #include <pmmintrin.h>
 
@@ -22,12 +23,16 @@ void dump_to_file(const char *path, const char* str, size_t len){
     FILE *file = fopen(path, "wb");
 
     if (file == NULL) {
-      fprintf(stderr, "Cannot create file\n");
-      abort();
+      fprintf(stderr, "Cannot create file %s: %s\n", path, strerror(errno));
+      exit(EXIT_FAILURE);
     }
 
-    fwrite(str, 1, len, file);
-    fclose(file);
+    // fclose flushes, so it can fail even if fwrite did not
+    size_t written = fwrite(str, 1, len, file);
+    if (fclose(file) != 0 || written != len) {
+      fprintf(stderr, "Cannot write file %s: %s\n", path, strerror(errno));
+      exit(EXIT_FAILURE);
+    }
 }
 
 //  Returns the # of terms needed to reach a precision of p.
