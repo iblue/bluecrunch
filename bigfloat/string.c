@@ -81,21 +81,10 @@ size_t bigfloat_to_string(char* string, const bigfloat_t value, size_t digits, i
 
   *string++ = '.';
 
-  size_t min_c;
-
-  if(base == 10) {
-    if(value->len > digits/8) {
-      min_c = value->len-digits/8-1;
-    } else {
-      min_c = 0;
-    }
-  } else {
-    if(value->len > digits/9) {
-      min_c = value->len-digits/9-1;
-    } else {
-      min_c = 0;
-    }
-  }
+  // Fraction words to print: enough for `digits` decimal places. In base 16
+  // (8 digits per word instead of 9) the same words cover the same precision.
+  size_t words = (digits + 8) / 9;
+  size_t min_c = c > words ? c - words : 0;
 
   if(base == 10) {
     while(c-->min_c) {
