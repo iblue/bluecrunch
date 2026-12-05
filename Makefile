@@ -1,5 +1,5 @@
 CC=gcc
-CFLAGS=-std=c11 -Wall -Werror -ggdb -O3 -no-pie -mavx -fopenmp -funroll-loops -flto=auto
+CFLAGS=-std=c11 -D_DEFAULT_SOURCE -Wall -Werror -ggdb -O3 -no-pie -mavx -fopenmp -funroll-loops -flto=auto
 VALGRIND=valgrind --tool=memcheck --leak-check=yes
 STRIP=strip
 BINARY=bluecrunch
@@ -86,7 +86,7 @@ endif
 debug-test: test
 
 # Build static, pack and remove traces of UPX
-release: CFLAGS=-static-intel -std=c11 -Wall -Werror -O3 -mavx -fopenmp
+release: CFLAGS=-static-intel -std=c11 -D_DEFAULT_SOURCE -Wall -Werror -O3 -mavx -fopenmp
 # static doesn't work with icc?
 release: clean build
 	$(STRIP) --strip-all $(BINARY)
