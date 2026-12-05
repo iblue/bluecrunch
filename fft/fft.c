@@ -15,7 +15,6 @@
 
 // When do we start to decompose FFTs for parallization
 #define FFT_THRESHOLD_LENGTH 60000
-#define BAILEYS_THRESHOLD_LENGTH (30) // FIXME: Moar. Just for debugging.
 
 // Find optimal transform length
 size_t fft_length(size_t source_length) {
@@ -388,31 +387,9 @@ void _fft_inverse_uncached(complex double *T, size_t length) {
   }
 }
 
-static inline void _assert_fp(complex double a, complex double b, char* file, int line) {
-  double radius = max(cabs(a), cabs(b))*1e-15; // At least 48 bits matching.
-
-  if(cabs(a-b) > radius) {
-    fprintf(stderr, "Expected: (%.15e + %.15ei) but got (%.15e + %.15ei) (abs diff: %.15e, allowed: %.15e) in %s:%d\n",
-      creal(b), cimag(b), creal(a), cimag(a), cabs(a-b), radius, file, line);
-    abort();
-  }
-}
 // External interface
 void fft_forward(complex double *T, size_t length) {
   if(table_select(length) < twiddle_table_size) {
-    if(length > BAILEYS_THRESHOLD_LENGTH && (length & (length - 1)) == 0) {
-#ifndef HEAVY_DEBUG
-      complex double *X = malloc(sizeof(complex double)*length);
-      memcpy(X, T, sizeof(complex double)*length);
-      _fft_forward(X, length);
-#endif
-      _baileys_forward(T, length);
-#ifndef HEAVY_DEBUG
-      for(size_t i=0;i<length;i++) {
-        _assert_fp(X[i], T[i], __FILE__, __LINE__);
-      }
-#endif
-    }
     _fft_forward(T, length);
   } else {
     _fft_forward_uncached(T, length);
