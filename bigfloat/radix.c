@@ -127,7 +127,7 @@ void sort() {
   // Calculate length
   for(size_t i=0;i<RADIX_CONV_TABLE_SIZE;i++) {
     if(val_at_idx[i] == 0) {
-      len = i-1;
+      len = i;
       break;
     }
   }
@@ -217,10 +217,8 @@ void ensure_radix_conversion(size_t k) {
 void free_radix_conversion() {
   for(size_t i=0;i<RADIX_CONV_TABLE_SIZE;i++) {
     bigfloat_free(radix_conv_table[i]);
-
-    if(val_at_idx[i] == 0) {
-      break;
-    }
+    // Forget the entry, or the next conversion would build on stale exponents
+    val_at_idx[i] = 0;
   }
 }
 
