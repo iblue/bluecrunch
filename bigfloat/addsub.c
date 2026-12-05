@@ -33,6 +33,11 @@ uint32_t _bigfloat_word_at(const bigfloat_t target, int64_t mag) {
 // -1 if the absolute of b is bigger
 //  0 if the absolutes are equal
 int _bigfloat_ucmp(const bigfloat_t a, const bigfloat_t b) {
+  // Zero has no words, so its exponent says nothing about its size
+  if (a->len == 0 || b->len == 0) {
+    return (a->len != 0) - (b->len != 0);
+  }
+
   int64_t a_mag = a->exp + a->len;
   int64_t b_mag = b->exp + b->len;
 
@@ -64,11 +69,19 @@ int _bigfloat_ucmp(const bigfloat_t a, const bigfloat_t b) {
   return 0;
 }
 
+// Word positions covered by a and b: [bot, top). A zero has no words, so its
+// exponent takes no part.
+static void _bigfloat_span(const bigfloat_t a, const bigfloat_t b, int64_t *top, int64_t *bot) {
+  const _bigfloat_struct *x = a->len ? a : b;
+  const _bigfloat_struct *y = b->len ? b : a;
+
+  *top = max(x->exp + (int64_t)x->len, y->exp + (int64_t)y->len);
+  *bot = min(x->exp, y->exp);
+}
+
 void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p) {
-  int64_t a_mag = a->exp + a->len;
-  int64_t b_mag = b->exp + b->len;
-  int64_t top   = max(a_mag, b_mag);
-  int64_t bot   = min(a->exp, b->exp);
+  int64_t top, bot;
+  _bigfloat_span(a, b, &top, &bot);
 
   //  Target length
   int64_t TL = top - bot;
@@ -119,10 +132,8 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
 }
 
 void _bigfloat_usub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p) {
-    int64_t a_mag = a->exp + a->len;
-    int64_t b_mag = b->exp + b->len;
-    int64_t top = max(a_mag, b_mag);
-    int64_t bot = min(a->exp, b->exp);
+    int64_t top, bot;
+    _bigfloat_span(a, b, &top, &bot);
 
     //  Truncate precision
     int64_t TL = top - bot;
