@@ -209,24 +209,24 @@ void _build_table(size_t length) {
 }
 
 void fft_ensure_table(size_t length) {
-  size_t k=2;
-  while(1) {
-    if(2*k > length) {
-      break;
-    }
+  size_t largest = 0; // Largest transform length a table is built for
+
+  for(size_t k=2; 2*k <= length; k*=2) {
+    largest = 2*k;
     #pragma omp task firstprivate(k)
     _build_table(2*k);
-    if(3*k > length) {
-      break;
+
+    if(3*k <= length) {
+      largest = 3*k;
+      #pragma omp task firstprivate(k)
+      _build_table(3*k);
     }
-    #pragma omp task firstprivate(k)
-    _build_table(3*k);
-    k*=2;
   }
 
   #pragma omp taskwait
 
-  twiddle_table_size = _table_select(k)+1;
+  // Indices grow with the length, so this covers every length up to `largest`.
+  twiddle_table_size = largest ? _table_select(largest)+1 : 0;
 }
 
 void fft_free_table() {
