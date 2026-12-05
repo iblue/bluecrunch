@@ -108,23 +108,28 @@ void bigfloat_mulu(bigfloat_t target, const bigfloat_t a, uint32_t b) {
 
 // Widest point (in bits) for which the worst rounding error of a transform of the
 // given length stays around 0.1 or below. Measured with random operands up to
-// length 3*2^22 and extrapolated above that: one bit less divides the error by
-// about 4, which pays for a transform 4 times as long.
+// length 3*2^25 and extrapolated above. With balanced points the error grows
+// slowly with the length. Operands that are far from random can need narrower
+// points, _fft_mul notices and retries.
 static int fft_max_bits(size_t length) {
-  if(length <= 2048)  return 19;
-  if(length <= 8192)  return 18;
-  if(length <= 24576) return 17;
+  if(length <= 2048)      return 21;
+  if(length <= 16384)     return 20;
+  if(length <= 262144)    return 19;
+  if(length <= 2097152)   return 18;
+  if(length <= 16777216)  return 17;
+  if(length <= 100663296) return 16;
 
-  int bits = 16;
-  for(size_t limit = 65536; length > limit && bits > 7; limit *= 4) {
+  int bits = 15;
+  for(size_t limit = 402653184; length > limit && bits > 7; limit *= 4) {
     bits--;
   }
   return bits;
 }
 
-// Points of `bits` bits in a number of the given length
+// Points of `bits` bits in a number of the given length. Balanced points need one
+// more for the carry out of the top.
 static size_t fft_points(size_t words, int bits) {
-  return (32*words + bits-1) / bits;
+  return (32*words + bits-1) / bits + 1;
 }
 
 // Transform length for a product of AL by BL words: every complex value holds
@@ -136,7 +141,7 @@ static size_t fft_plan_length(size_t AL, size_t BL, int bits) {
 
 // Picks the bits per point and the transform length to multiply AL by BL words.
 static size_t fft_plan(size_t AL, size_t BL, int *bits_per_point) {
-  for(int bits = 19; ; bits--) {
+  for(int bits = 21; ; bits--) {
     size_t length = fft_plan_length(AL, BL, bits);
 
     if(bits <= fft_max_bits(length) || bits == 7) {

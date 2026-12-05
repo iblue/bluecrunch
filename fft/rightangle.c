@@ -59,10 +59,20 @@ void rac_weights_free(rac_weights *w) {
   _mm_free(w->hi);
 }
 
-// Point j of a number: its bits [j*bits, (j+1)*bits)
+// Point j of a number, in balanced form: values in [-2^(bits-1), 2^(bits-1)]
+// instead of [0, 2^bits), which keeps the convolution sums centred around zero
+// and the rounding errors small.
+//
+// A raw point (bits [j*bits, (j+1)*bits) of the number) with its top bit set is
+// taken as negative and carries one into the next point. The carry only depends
+// on that top bit, so every point can still be computed on its own: no chain.
+// The topmost point may carry out, so a number has one point more than its bits
+// need.
 static inline __attribute__((always_inline)) double point(const uint32_t *W, size_t WL, size_t j, int bits) {
+  // Read one bit below the point too: the top bit of the point below
   size_t offset = j * bits;
-  size_t word   = offset >> 5;
+  size_t from   = j ? offset - 1 : 0;
+  size_t word   = from >> 5;
 
   if(word >= WL) {
     return 0;
@@ -73,7 +83,16 @@ static inline __attribute__((always_inline)) double point(const uint32_t *W, siz
     value |= (uint64_t)W[word+1] << 32;
   }
 
-  return (uint32_t)(value >> (offset & 31)) & ((1u << bits) - 1);
+  uint32_t window = (uint32_t)(value >> (from & 31));
+  if(!j) {
+    window <<= 1; // nothing below the first point
+  }
+
+  int32_t carry = window & 1;
+  int32_t raw   = (window >> 1) & ((1u << bits) - 1);
+  int32_t top   = raw >> (bits - 1);
+
+  return raw - (top << bits) + carry;
 }
 
 // Loads a number of WL words into the M (even) complex values of Z
