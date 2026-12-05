@@ -22,7 +22,7 @@ int main(void) {
 
     uint32_t words[] = {0x1234abcd};
 
-    int_to_fft(T, 4, words, 1, 12);
+    int_to_fft(T, 16, words, 1, 12);
 
     assert_fp(T[0], 0xbcd);
     assert_fp(T[1], 0x34a);
@@ -81,7 +81,7 @@ int main(void) {
 
     uint32_t words[] = {0x1234abcd};
 
-    int_to_fft(T, 4, words, 1, 8);
+    int_to_fft(T, 16, words, 1, 8);
 
     assert_fp(T[0], 0xcd);
     assert_fp(T[1], 0xab);

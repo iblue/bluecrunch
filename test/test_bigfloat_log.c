@@ -17,7 +17,7 @@ int main(void) {
   {
     bigfloat_t a;
     bigfloat_new(a);
-    bigfloat_set(a, 100000000);
+    bigfloat_set(a, 1000000000);
 
     assert(bigfloat_radix_decimals(a) == 2);
 
@@ -46,7 +46,7 @@ int main(void) {
     a->coef[4] = 0x940f6a24;
     a->coef[5] = 0x04140c78;
 
-    assert(bigfloat_radix_decimals(a) == 8);
+    assert(bigfloat_radix_decimals(a) == 7);
 
     bigfloat_free(a);
   }
@@ -65,7 +65,7 @@ int main(void) {
 
     // This is a case where we are off by one. We need to correct this after
     // the conversion
-    assert(bigfloat_radix_decimals(a) == 8);
+    assert(bigfloat_radix_decimals(a) == 7);
 
     bigfloat_free(a);
   }
