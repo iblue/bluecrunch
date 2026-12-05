@@ -263,10 +263,12 @@ void convert_rec(bigfloat_t s, size_t k, const bigfloat_t y, size_t n, size_t g)
 
     // Run parallel
     if(k > CONVERT_DECOMPOSE_TRESH) {
-      #pragma omp task shared(sh, yh)
-      convert_rec(sh, kh, yh, nh, g);
-      convert_rec(sl, kl, yl, nl, g);
-      #pragma omp taskwait
+      #pragma omp taskgroup
+      {
+        #pragma omp task shared(sh, yh)
+        convert_rec(sh, kh, yh, nh, g);
+        convert_rec(sl, kl, yl, nl, g);
+      }
     } else {
       convert_rec(sh, kh, yh, nh, g);
       convert_rec(sl, kl, yl, nl, g);

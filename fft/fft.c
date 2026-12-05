@@ -84,10 +84,12 @@ void _fft_forward(complex double *T, size_t length) {
   }
 
   if(length >= FFT_THRESHOLD_LENGTH) {
-    #pragma omp task
-    _fft_forward(T, half_length);
-    _fft_forward(T + half_length, half_length);
-    #pragma omp taskwait
+    #pragma omp taskgroup
+    {
+      #pragma omp task
+      _fft_forward(T, half_length);
+      _fft_forward(T + half_length, half_length);
+    }
   } else {
     _fft_forward(T, half_length);
     _fft_forward(T + half_length, half_length);
@@ -128,10 +130,12 @@ void _strided_fft_forward(complex double *T, size_t length, size_t stride, size_
   }
 
   if(length >= FFT_THRESHOLD_LENGTH) {
-    #pragma omp task
-    _strided_fft_forward(T, length/2, stride, shift);
-    _strided_fft_forward(T + length/2, length/2, stride, shift);
-    #pragma omp taskwait
+    #pragma omp taskgroup
+    {
+      #pragma omp task
+      _strided_fft_forward(T, length/2, stride, shift);
+      _strided_fft_forward(T + length/2, length/2, stride, shift);
+    }
   } else {
     _strided_fft_forward(T, length/2, stride, shift);
     _strided_fft_forward(T + length/2, length/2, stride, shift);
@@ -267,20 +271,24 @@ void _fft_forward_uncached(complex double *T, size_t length) {
 
   if(table_select(half_length) < twiddle_table_size) {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      #pragma omp task
-      _fft_forward(T, half_length);
-      _fft_forward(T + half_length, half_length);
-      #pragma omp taskwait
+      #pragma omp taskgroup
+      {
+        #pragma omp task
+        _fft_forward(T, half_length);
+        _fft_forward(T + half_length, half_length);
+      }
     } else {
       _fft_forward(T, half_length);
       _fft_forward(T + half_length, half_length);
     }
   } else {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      #pragma omp task
-      _fft_forward_uncached(T, half_length);
-      _fft_forward_uncached(T + half_length, half_length);
-      #pragma omp taskwait
+      #pragma omp taskgroup
+      {
+        #pragma omp task
+        _fft_forward_uncached(T, half_length);
+        _fft_forward_uncached(T + half_length, half_length);
+      }
     } else {
       _fft_forward_uncached(T, half_length);
       _fft_forward_uncached(T + half_length, half_length);
@@ -307,10 +315,12 @@ void _fft_inverse(complex double *T, size_t length) {
   size_t half_length = length / 2;
 
   if(length >= FFT_THRESHOLD_LENGTH) {
-    #pragma omp task
-    _fft_inverse(T, half_length);
-    _fft_inverse(T + half_length, half_length);
-    #pragma omp taskwait
+    #pragma omp taskgroup
+    {
+      #pragma omp task
+      _fft_inverse(T, half_length);
+      _fft_inverse(T + half_length, half_length);
+    }
   } else {
     _fft_inverse(T, half_length);
     _fft_inverse(T + half_length, half_length);
@@ -337,20 +347,24 @@ void _fft_inverse_uncached(complex double *T, size_t length) {
 
   if(table_select(half_length) < twiddle_table_size) {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      #pragma omp task
-      _fft_inverse(T, half_length);
-      _fft_inverse(T + half_length, half_length);
-      #pragma omp taskwait
+      #pragma omp taskgroup
+      {
+        #pragma omp task
+        _fft_inverse(T, half_length);
+        _fft_inverse(T + half_length, half_length);
+      }
     } else {
       _fft_inverse(T, half_length);
       _fft_inverse(T + half_length, half_length);
     }
   } else {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      #pragma omp task
-      _fft_inverse_uncached(T, half_length);
-      _fft_inverse_uncached(T + half_length, half_length);
-      #pragma omp taskwait
+      #pragma omp taskgroup
+      {
+        #pragma omp task
+        _fft_inverse_uncached(T, half_length);
+        _fft_inverse_uncached(T + half_length, half_length);
+      }
     } else {
       _fft_inverse_uncached(T, half_length);
       _fft_inverse_uncached(T + half_length, half_length);

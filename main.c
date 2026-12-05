@@ -92,10 +92,12 @@ void e_BSR(bigfloat_t P, bigfloat_t Q, uint32_t a, uint32_t b) {
     e_BSR(P0, Q0, a, m);
     e_BSR(P1, Q1, m, b);
   } else {
-    #pragma omp task shared(P0, Q0)
-    e_BSR(P0, Q0, a, m);
-    e_BSR(P1, Q1, m, b);
-    #pragma omp taskwait
+    #pragma omp taskgroup
+    {
+      #pragma omp task shared(P0, Q0)
+      e_BSR(P0, Q0, a, m);
+      e_BSR(P1, Q1, m, b);
+    }
   }
 
   bigfloat_t tmp;

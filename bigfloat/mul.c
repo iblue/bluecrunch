@@ -168,10 +168,12 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
     }
 
     if(needB) {
-      #pragma omp task
-      fft_forward(Ta, length);
-      fft_forward(Tb, length);
-      #pragma omp taskwait
+      #pragma omp taskgroup
+      {
+        #pragma omp task
+        fft_forward(Ta, length);
+        fft_forward(Tb, length);
+      }
     } else {
       fft_forward(Ta, length);
     }
