@@ -38,15 +38,18 @@ bench: $(OBJECTS) $(BENCH_O)
 	$(CC) $(CFLAGS) -o bench $(OBJECTS) $(BENCH_O) $(LIBS)
 
 codegen:
-	make -C experiments/codegen
+	$(MAKE) -C experiments/codegen
 
-.c.o: $(HEADERS)
+%.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) $(INCLUDES) -c $< -o $@
+
+# convert.c includes the generated files, they have to exist first
+fft/convert.o: | codegen
 
 .PHONY: clean
 clean:
 	rm -f $(BINARY) bench $(OBJECTS) $(TEST_OBJECTS) $(TESTS) $(MAIN_O)
-	make -C experiments/codegen clean
+	$(MAKE) -C experiments/codegen clean
 
 .PHONY: stats
 stats:
@@ -56,11 +59,14 @@ stats:
 build: CFLAGS += -DNDEBUG
 build: clean $(BINARY)
 
-.PHONY: tests run_tests
+.PHONY: test run_tests
 test: $(TESTS) run_tests
 
+# Run every test, fail if any of them does
 run_tests: $(TESTS)
-	$(foreach test,$(TESTS),echo $(test); $(test);)
+	@failed=""; \
+	for t in $(TESTS); do echo $$t; $$t > /dev/null || failed="$$failed $$t"; done; \
+	if [ -n "$$failed" ]; then echo "FAILED:$$failed"; exit 1; fi
 
 %.test: %.o $(OBJECTS)
 	$(CC) $(CFLAGS) -o $@ $< $(OBJECTS) $(INCLUDES) $(LIBS)
@@ -80,7 +86,7 @@ endif
 debug-test: test
 
 # Build static, pack and remove traces of UPX
-release: CFLAGS=-static-intel -std=c11 -Wall -Werror -O3 -mavx
+release: CFLAGS=-static-intel -std=c11 -Wall -Werror -O3 -mavx -fopenmp
 # static doesn't work with icc?
 release: clean build
 	$(STRIP) --strip-all $(BINARY)
