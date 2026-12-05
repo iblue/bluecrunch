@@ -97,6 +97,7 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
   }
 
   //  Add
+  int64_t start = bot;
   uint32_t carry = 0;
   for (size_t c = 0; bot < top; bot++, c++){
     uint64_t word = (uint64_t)_bigfloat_word_at(a, bot) +
@@ -111,7 +112,7 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
 
   //  Compute basic fields.
   target->sign  = a->sign;
-  target->exp   = top - p;
+  target->exp   = start;
   target->len   = (uint32_t)TL;
 
   //  Carry out
@@ -153,6 +154,7 @@ void _bigfloat_usub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
     }
 
     //  Subtract
+    int64_t start = bot;
     int32_t carry = 0;
     for (size_t c = 0; bot < top; bot++, c++) {
         int64_t word = (int64_t)_bigfloat_word_at(a, bot) -
@@ -167,7 +169,7 @@ void _bigfloat_usub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
 
     //  Compute basic fields.
     target->sign = a->sign;
-    target->exp  = top - p;
+    target->exp  = start;
     target->len  = (uint32_t)TL;
 
     //  Strip leading zeros
