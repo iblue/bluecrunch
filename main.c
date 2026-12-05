@@ -1,3 +1,5 @@
+#include <ctype.h>
+#include <errno.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -179,8 +181,15 @@ int main(int argc, char *argv[]) {
   omp_set_num_threads(1);
 #endif
 
-  size_t digits;
-  sscanf(argv[1], "%ld", &digits);
+  // Only a plain positive number. strtoull alone would accept "1e6" as 1 and
+  // wrap "-5" around.
+  char *end;
+  errno = 0;
+  size_t digits = strtoull(argv[1], &end, 10);
+  if(!isdigit((unsigned char)argv[1][0]) || *end != '\0' || errno != 0 || digits == 0) {
+    fprintf(stderr, "Invalid number of digits: '%s'\n", argv[1]);
+    exit(1);
+  }
 
   //  Size the twiddle tables for the largest product: the final one of the
   //  division, about 2*digits/9 words.
