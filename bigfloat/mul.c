@@ -534,40 +534,13 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
     }
 
     //  Compute basic fields.
-    target->sign = a->sign == b->sign; // Sign is positive if signs are equal.
-    target->exp  = Aexp + Bexp;        // Add the exponents.
+    int     sign = a->sign == b->sign; // Sign is positive if signs are equal.
+    int64_t exp  = Aexp + Bexp;        // Add the exponents.
+    size_t  CL   = AL + BL;            // Add the lenghts for now. May need to correct later.
 
-    //  Allocate mantissa
-    if(target->coef == a->coef) {
-      // "In-place" mul
-      if(AL+BL > target->len) {
-        target->coef = (uint32_t*) realloc(target->coef, sizeof(uint32_t)*(AL+BL));
-        // Prevent use-after-free
-        if(AT == BT) {
-          BT = target->coef;
-        }
-        AT = target->coef;
-      }
-    } else if(target->coef == b->coef) {
-      if(AL+BL > target->len) {
-        target->coef = (uint32_t*) realloc(target->coef, sizeof(uint32_t)*(AL+BL));
-        // Prevent use-after-free
-        if(AT == BT) {
-          AT = target->coef;
-        }
-        BT = target->coef;
-      }
-    } else {
-      if(target->coef != NULL) {
-        free(target->coef);
-      }
-      target->coef = (uint32_t*) malloc(sizeof(uint32_t)*(AL+BL));
-    }
-
-    target->len  = AL + BL; // Add the lenghts for now. May need to correct later.
-
-    uint32_t *CT = target->coef;
-    uint32_t CL = target->len;
+    //  Allocate mantissa. Always a new one: the target may be one of the
+    //  operands, whose words are still needed while the product is built.
+    uint32_t *CT = (uint32_t*) malloc(sizeof(uint32_t)*CL);
 
     if(CL == 2) {
       // Fast path for really small multiplications
@@ -584,13 +557,20 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
       uint32_t CC_should = checksum_mul(AC, BC);
       int bits = _fft_mul(CT, CL, AT, AL, BT, BL);
       if(CC_should != checksum(CT, CL)) {
-        fprintf(stderr, "FFT Multiplication error (CL=%d in %d bits)\n", CL, bits);
+        fprintf(stderr, "FFT Multiplication error (CL=%zu in %d bits)\n", CL, bits);
         abort();
       }
 #else
       _fft_mul(CT, CL, AT, AL, BT, BL);
 #endif
     }
+
+    free(target->coef);
+    target->coef = CT;
+    target->len  = CL;
+    target->exp  = exp;
+    target->sign = sign;
+
     #ifdef DEBUG
     bigfloat_print("t", target);
     #endif
