@@ -5,8 +5,7 @@
 #include <malloc.h>
 #include <pmmintrin.h>
 
-#include <cilk/cilk.h>
-#include <cilk/cilk_api.h>
+#include <omp.h>
 
 #include "fft.h"
 #include "bigfloat.h"
@@ -84,9 +83,10 @@ void e_BSR(bigfloat_t P, bigfloat_t Q, uint32_t a, uint32_t b) {
     e_BSR(P0, Q0, a, m);
     e_BSR(P1, Q1, m, b);
   } else {
-    cilk_spawn e_BSR(P0, Q0, a, m);
+    #pragma omp task shared(P0, Q0)
+    e_BSR(P0, Q0, a, m);
     e_BSR(P1, Q1, m, b);
-    cilk_sync;
+    #pragma omp taskwait
   }
 
   bigfloat_t tmp;
@@ -173,7 +173,7 @@ int main(int argc, char *argv[]) {
   }
 
 #ifdef DEBUG
-  __cilkrts_set_param("nworkers", "1");
+  omp_set_num_threads(1);
 #endif
 
   size_t digits;
@@ -198,22 +198,30 @@ int main(int argc, char *argv[]) {
 
   printf("Configuration:\n");
   printf("Digits:           %ld\n", digits);
-  printf("Threads:          %d\n", __cilkrts_get_nworkers());
+  printf("Threads:          %d\n", omp_get_max_threads());
   printf("CPU Features:     Using AVX\n");
   printf("Output File:      ./e.txt\n");
   printf("Max FFT required: %ld\n", fft_len);
   printf("\n");
 
   task_start(0, "Starting calculation");
-  task_start(1, "Precomputing twiddle factors");
-  fft_ensure_table(fft_len);
-  task_end(1);
 
-  // Calculate e
-  e(digits);
+  // One team for the whole computation. A single thread runs the program, the
+  // others pick up the tasks it creates.
+  #pragma omp parallel
+  #pragma omp single
+  {
+    task_start(1, "Precomputing twiddle factors");
+    fft_ensure_table(fft_len);
+    task_end(1);
 
-  task_start(1, "Deallocating twiddle factors");
-  fft_free_table();
-  task_end(1);
+    // Calculate e
+    e(digits);
+
+    task_start(1, "Deallocating twiddle factors");
+    fft_free_table();
+    task_end(1);
+  }
+
   task_end(0);
 }

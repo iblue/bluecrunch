@@ -6,7 +6,6 @@
 #include <malloc.h>
 #include <pmmintrin.h>
 #include <immintrin.h> // More Magic!
-#include <cilk/cilk.h>
 #include "fft.h"
 #include "intrinsic.h"
 
@@ -86,9 +85,10 @@ void _fft_forward(complex double *T, size_t length) {
   }
 
   if(length >= FFT_THRESHOLD_LENGTH) {
-    cilk_spawn _fft_forward(T, half_length);
+    #pragma omp task
+    _fft_forward(T, half_length);
     _fft_forward(T + half_length, half_length);
-    cilk_sync;
+    #pragma omp taskwait
   } else {
     _fft_forward(T, half_length);
     _fft_forward(T + half_length, half_length);
@@ -129,9 +129,10 @@ void _strided_fft_forward(complex double *T, size_t length, size_t stride, size_
   }
 
   if(length >= FFT_THRESHOLD_LENGTH) {
-    cilk_spawn _strided_fft_forward(T, length/2, stride, shift);
+    #pragma omp task
+    _strided_fft_forward(T, length/2, stride, shift);
     _strided_fft_forward(T + length/2, length/2, stride, shift);
-    cilk_sync;
+    #pragma omp taskwait
   } else {
     _strided_fft_forward(T, length/2, stride, shift);
     _strided_fft_forward(T + length/2, length/2, stride, shift);
@@ -161,7 +162,7 @@ void _baileys_forward(complex double *T, size_t length) {
   _debug_print(T, length);
 
 
-  for(size_t i=0;i<b;i++) { // FIXME: cilk_for
+  for(size_t i=0;i<b;i++) { // FIXME: parallelize
     _strided_fft_forward(T, length, b, i);
   }
 
@@ -222,7 +223,7 @@ void _baileys_forward(complex double *T, size_t length) {
 
   _debug_print(T, length);
 
-  for(size_t i=0;i<a;i++) { // FIXME: cilk_for
+  for(size_t i=0;i<a;i++) { // FIXME: parallelize
     _fft_forward(T+i*b, b);
   }
 
@@ -267,18 +268,20 @@ void _fft_forward_uncached(complex double *T, size_t length) {
 
   if(table_select(half_length) < twiddle_table_size) {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      cilk_spawn _fft_forward(T, half_length);
+      #pragma omp task
+      _fft_forward(T, half_length);
       _fft_forward(T + half_length, half_length);
-      cilk_sync;
+      #pragma omp taskwait
     } else {
       _fft_forward(T, half_length);
       _fft_forward(T + half_length, half_length);
     }
   } else {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      cilk_spawn _fft_forward_uncached(T, half_length);
+      #pragma omp task
+      _fft_forward_uncached(T, half_length);
       _fft_forward_uncached(T + half_length, half_length);
-      cilk_sync;
+      #pragma omp taskwait
     } else {
       _fft_forward_uncached(T, half_length);
       _fft_forward_uncached(T + half_length, half_length);
@@ -305,9 +308,10 @@ void _fft_inverse(complex double *T, size_t length) {
   size_t half_length = length / 2;
 
   if(length >= FFT_THRESHOLD_LENGTH) {
-    cilk_spawn _fft_inverse(T, half_length);
+    #pragma omp task
+    _fft_inverse(T, half_length);
     _fft_inverse(T + half_length, half_length);
-    cilk_sync;
+    #pragma omp taskwait
   } else {
     _fft_inverse(T, half_length);
     _fft_inverse(T + half_length, half_length);
@@ -334,18 +338,20 @@ void _fft_inverse_uncached(complex double *T, size_t length) {
 
   if(table_select(half_length) < twiddle_table_size) {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      cilk_spawn _fft_inverse(T, half_length);
+      #pragma omp task
+      _fft_inverse(T, half_length);
       _fft_inverse(T + half_length, half_length);
-      cilk_sync;
+      #pragma omp taskwait
     } else {
       _fft_inverse(T, half_length);
       _fft_inverse(T + half_length, half_length);
     }
   } else {
     if(length >= FFT_THRESHOLD_LENGTH) {
-      cilk_spawn _fft_inverse_uncached(T, half_length);
+      #pragma omp task
+      _fft_inverse_uncached(T, half_length);
       _fft_inverse_uncached(T + half_length, half_length);
-      cilk_sync;
+      #pragma omp taskwait
     } else {
       _fft_inverse_uncached(T, half_length);
       _fft_inverse_uncached(T + half_length, half_length);

@@ -2,7 +2,6 @@
 #include <string.h> // memcpy
 #include <stdlib.h> // abort
 #include <assert.h>
-#include <cilk/cilk.h>    // More oomph!
 #include "bench.h"
 #include "math.h"
 #include "bigfloat.h"
@@ -266,9 +265,10 @@ void convert_rec(bigfloat_t s, size_t k, const bigfloat_t y, size_t n, size_t g)
 
     // Run parallel
     if(k > CONVERT_DECOMPOSE_TRESH) {
-      cilk_spawn convert_rec(sh, kh, yh, nh, g);
+      #pragma omp task shared(sh, yh)
+      convert_rec(sh, kh, yh, nh, g);
       convert_rec(sl, kl, yl, nl, g);
-      cilk_sync;
+      #pragma omp taskwait
     } else {
       convert_rec(sh, kh, yh, nh, g);
       convert_rec(sl, kl, yl, nl, g);

@@ -6,8 +6,6 @@
 #include <string.h>
 #include <assert.h>
 
-#include <cilk/cilk.h>
-#include <cilk/cilk_api.h>
 
 #include "fft.h"
 #include "mul.h"

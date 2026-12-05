@@ -4,7 +4,6 @@
 #include <string.h>
 #include <stdlib.h>
 
-#include <cilk/cilk.h>
 #include "bigfloat.h"
 #include "fft.h"
 
@@ -145,9 +144,10 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
   }
 
   if(needB) {
-    cilk_spawn fft_forward(Ta, length);
+    #pragma omp task
+    fft_forward(Ta, length);
     fft_forward(Tb, length);
-    cilk_sync;
+    #pragma omp taskwait
   } else {
     fft_forward(Ta, length);
   }

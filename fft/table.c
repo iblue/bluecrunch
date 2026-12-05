@@ -7,7 +7,6 @@
 #include <malloc.h>
 #include <pmmintrin.h>
 #include <immintrin.h> // More Magic!
-#include <cilk/cilk.h>
 #include "fft.h"
 #include "intrinsic.h"
 
@@ -193,7 +192,8 @@ void _build_table(size_t length) {
   //  Build the sub-table.
   complex double *sub_table = (complex double*)_mm_malloc(length*sizeof(complex double), 32);
 
-  cilk_for(size_t c = 0; c < length; c++) {
+  #pragma omp taskloop
+  for(size_t c = 0; c < length; c++) {
     //  Generate Twiddle Factor
     double angle = omega * c;
     complex double twiddle_factor = cos(angle)+I*sin(angle);
@@ -214,15 +214,17 @@ void fft_ensure_table(size_t length) {
     if(2*k > length) {
       break;
     }
-    cilk_spawn _build_table(2*k);
+    #pragma omp task firstprivate(k)
+    _build_table(2*k);
     if(3*k > length) {
       break;
     }
-    cilk_spawn _build_table(3*k);
+    #pragma omp task firstprivate(k)
+    _build_table(3*k);
     k*=2;
   }
 
-  cilk_sync;
+  #pragma omp taskwait
 
   twiddle_table_size = _table_select(k)+1;
 }

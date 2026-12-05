@@ -3,7 +3,6 @@
 #include <pmmintrin.h>
 #include <string.h>
 
-#include <cilk/cilk.h>
 #include "bigfloat.h"
 #include "fft.h"
 

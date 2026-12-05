@@ -1,7 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <cilk/cilk_api.h>
 #include "fft.h"
 
 #define assert_fp(a, b) _assert_fp(a, b, __FILE__, __LINE__)
@@ -17,8 +16,6 @@ static inline void _assert_fp(complex double a, complex double b, char* file, in
 }
 
 int main() {
-  __cilkrts_set_param("nworkers", "1");
-
   fft_ensure_table(8); // up to 256 values
   {
     __attribute__ ((aligned (32))) complex double values[] = {1, 2, 3, 4};
