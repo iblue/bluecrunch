@@ -242,10 +242,11 @@ int main(int argc, char *argv[]) {
     exit(1);
   }
 
-  //  Size the twiddle tables for the largest product: the final one of the
-  //  division, about 2*digits/9 words.
-  size_t p       = 2*digits / 9 + 10;
-  size_t fft_len = fft_mul_length(p);
+  //  Size the twiddle tables for the largest product: one and a half times the
+  //  working precision of digits/9 words (in the division and in the top level
+  //  of the radix conversion).
+  size_t p       = digits / 9 + 2;
+  size_t fft_len = fft_mul_length(p + p/2 + 16);
 
   // Cap table sizes.
   if(fft_len > 100663296) {
