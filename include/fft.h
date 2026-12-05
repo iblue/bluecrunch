@@ -22,6 +22,9 @@ void fft_pointwise(complex double*, complex double*, size_t);
 size_t int_to_fft(    complex double*, size_t, const uint32_t*, size_t, int);
 void fft_to_int(const complex double*, size_t,       uint32_t*, size_t, int);
 
+// How far the results of an inverse transform are from integers
+double fft_rounding_error(const complex double*, size_t);
+
 // Truncated FFT
 void tft_forward(complex double*, size_t, int);
 void tft_inverse(complex double*, size_t, int);

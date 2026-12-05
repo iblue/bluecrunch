@@ -3,9 +3,11 @@
 #include <pmmintrin.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include "bigfloat.h"
 #include "fft.h"
+#include "mul.h"
 
 #include <math.h>
 
@@ -100,75 +102,114 @@ void bigfloat_mulu(bigfloat_t target, const bigfloat_t a, uint32_t b) {
   }
 }
 
+// Rounding errors of an FFT multiplication above this are not trusted
+#define FFT_MAX_ROUNDING_ERROR (0.375)
+
+// Widest FFT point (in bits) for which the rounding error of a transform of the
+// given length stays around 0.1 or below. Measured with random operands up to
+// length 3*2^22 and extrapolated above that: one bit less divides the error by
+// about 4, which pays for a transform 4 times as long.
+static int fft_max_bits(size_t length) {
+  if(length <= 4096) return 19;
+  if(length <= 8192) return 18;
+
+  int bits = 17;
+  for(size_t limit = 32768; length > limit && bits > 7; limit *= 4) {
+    bits--;
+  }
+  return bits;
+}
+
+// Picks the bits per point and the transform length to multiply AL by BL words.
+static size_t fft_plan(size_t AL, size_t BL, int *bits_per_point) {
+  for(int bits = 19; ; bits--) {
+    size_t points = (32*AL + bits-1)/bits + (32*BL + bits-1)/bits;
+    size_t length = fft_length(points);
+
+    if(bits <= fft_max_bits(length) || bits == 7) {
+      *bits_per_point = bits;
+      return length;
+    }
+  }
+}
+
+// Transform length needed for a product of the given number of words
+size_t fft_mul_length(size_t product_words) {
+  int bits_per_point;
+  return fft_plan(product_words/2, product_words - product_words/2, &bits_per_point);
+}
+
 // Multiplies C = A*B using FFT where C = CL integers in CT, etc.
 // CT, CL = target ptr and length
 // AT, AL = source 1 ptr and length
 // BT, BL = source 2 ptr and length
 int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL) {
-  int bits_per_point = 20;
-
-  // Experimentally and guessed
-  if(CL > 2000)       bits_per_point = 19;
-  if(CL > 9000)       bits_per_point = 18;
-  if(CL > 25000)      bits_per_point = 17;
-  if(CL > 80000)      bits_per_point = 16;
-  if(CL > 280000)     bits_per_point = 15;
-  if(CL > 1000000)    bits_per_point = 14;
-  if(CL > 4000000)    bits_per_point = 13;
-  if(CL > 13000000)   bits_per_point = 12;
-  if(CL > 50000000)   bits_per_point = 11;
-  if(CL > 200000000)  bits_per_point = 10;
-  if(CL > 800000000)  bits_per_point = 9;
-
-  //  Determine minimum FFT size.
-  size_t length = fft_length(32.0/bits_per_point*(double)CL);
+  int bits_per_point;
+  size_t length = fft_plan(AL, BL, &bits_per_point);
 
   // If the arguments are the same, we skip one conversion.
   char needB = (AT != BT || AL != BL);
 
-  //  Allocate FFT arrays
-  complex double *Ta = (complex double*)_mm_malloc(length * sizeof(complex double), 32);
-  complex double *Tb = NULL;
+  while(1) {
+    //  Allocate FFT arrays
+    complex double *Ta = (complex double*)_mm_malloc(length * sizeof(complex double), 32);
+    complex double *Tb = NULL;
 
-  if(needB) {
-    Tb = (complex double*)_mm_malloc(length * sizeof(complex double), 32);
+    if(needB) {
+      Tb = (complex double*)_mm_malloc(length * sizeof(complex double), 32);
+    }
+
+    //  Convert Numbers to FFT
+    int_to_fft(Ta, length, AT, AL, bits_per_point);
+
+    if(needB) {
+      int_to_fft(Tb, length, BT, BL, bits_per_point);
+    }
+
+    if(needB) {
+      #pragma omp task
+      fft_forward(Ta, length);
+      fft_forward(Tb, length);
+      #pragma omp taskwait
+    } else {
+      fft_forward(Ta, length);
+    }
+
+    // Pointwise multiply
+    if(needB) {
+      fft_pointwise(Ta, Tb, length);
+    } else {
+      fft_pointwise(Ta, Ta, length);
+    }
+
+    fft_inverse(Ta, length);
+
+    if(needB) {
+      _mm_free(Tb);
+    }
+
+    // The result must be (close to) integers. If it is not, the points were too
+    // wide for these operands: do it again with narrower ones.
+    double error = fft_rounding_error(Ta, length);
+
+    if(error <= FFT_MAX_ROUNDING_ERROR) {
+      // Convert including carryout
+      fft_to_int(Ta, length, CT, CL, bits_per_point);
+      _mm_free(Ta);
+      return bits_per_point;
+    }
+
+    _mm_free(Ta);
+
+    if(bits_per_point == 7) {
+      fprintf(stderr, "FFT multiplication too imprecise (%zu words)\n", CL);
+      abort();
+    }
+    fprintf(stderr, "Warning: FFT rounding error %.3f with %d bits per point (%zu words), retrying\n",
+      error, bits_per_point, CL);
+    bits_per_point--;
+    length = fft_length((32*AL + bits_per_point-1)/bits_per_point + (32*BL + bits_per_point-1)/bits_per_point);
   }
-
-  //  Convert Numbers to FFT
-  int_to_fft(Ta, length, AT, AL, bits_per_point);
-
-  if(needB) {
-    int_to_fft(Tb, length, BT, BL, bits_per_point);
-  }
-
-  if(needB) {
-    #pragma omp task
-    fft_forward(Ta, length);
-    fft_forward(Tb, length);
-    #pragma omp taskwait
-  } else {
-    fft_forward(Ta, length);
-  }
-
-  // Pointwise multiply
-  if(needB) {
-    fft_pointwise(Ta, Tb, length);
-  } else {
-    fft_pointwise(Ta, Ta, length);
-  }
-
-  fft_inverse(Ta, length);
-
-  // Convert including carryout
-  fft_to_int(Ta, length, CT, CL, bits_per_point);
-
-  // Free FFT arrays
-  if(needB) {
-    _mm_free(Tb);
-  }
-  _mm_free(Ta);
-
-  return bits_per_point;
 }
 
 void _basecase_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL) {

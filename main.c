@@ -9,6 +9,7 @@
 
 #include "fft.h"
 #include "bigfloat.h"
+#include "mul.h"
 #include "bench.h"
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -181,18 +182,11 @@ int main(int argc, char *argv[]) {
   size_t digits;
   sscanf(argv[1], "%ld", &digits);
 
-  //  Determine minimum FFT size.
-  size_t p      = 2*digits / 9 + 10;
-  size_t k      = 0;
-  size_t length = 1;
+  //  Size the twiddle tables for the largest product: the final one of the
+  //  division, about 2*digits/9 words.
+  size_t p       = 2*digits / 9 + 10;
+  size_t fft_len = fft_mul_length(p);
 
-  while(length < 3*p) { // FIXME: Adjust to digits/point
-    length *= 2;
-    k++;
-  }
-  k++;
-
-  size_t fft_len = length;
   // Cap table sizes.
   if(fft_len > 100663296) {
     fft_len = 100663296;
