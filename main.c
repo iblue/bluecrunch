@@ -163,6 +163,8 @@ void e(size_t digits){
   len = bigfloat_to_string(out, dec, output_len, 10);
   dump_to_file("e.txt", out, len);
   bigfloat_free(P);
+  bigfloat_free(dec);
+  free(out);
   task_end(1);
 }
 

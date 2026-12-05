@@ -26,4 +26,6 @@ void bigfloat_exp(bigfloat_t target, const bigfloat_t a, uint64_t exp) {
 
     exp /= 2;
   }
+
+  bigfloat_free(cp);
 }
