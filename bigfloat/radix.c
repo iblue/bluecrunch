@@ -10,7 +10,8 @@
 #define NEWBASE (1000000000) // If we increase this by one digit, it will be faster (but more risk of overflow)
 #define LOG (log(OLDBASE)/log(NEWBASE))
 #define ALPHA (log(NEWBASE)/log(OLDBASE))
-#define KT (1000) /* This seems to be optimal on my machine */
+#define KT (200)     /* Words converted directly. This seems to be optimal on my machine */
+#define GUARD (1000) /* Error bound factor of the recursion, sets its guard bits */
 
 #define max(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
 #define min(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a < _b ? _a : _b; })
@@ -324,7 +325,7 @@ void bigfloat_radix(bigfloat_t target, const bigfloat_t a) {
     // Special case where no scaling is needed
     n = -a->exp;
     k = ceil((double)n*LOG) - 1;
-    g = max(ceil(log(k)/log(OLDBASE)) + 1, KT);
+    g = max(ceil(log(k)/log(OLDBASE)) + 1, GUARD);
   } else {
     // Fuck it. We need scaling by division
     fprintf(stderr, "Not implemented\n");
