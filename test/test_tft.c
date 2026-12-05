@@ -17,7 +17,7 @@ static inline void _assert_fp(complex double a, complex double b, char* file, in
 
 
 int main() {
-  fft_ensure_table(8); // up to 256 values
+  fft_ensure_table(256); // up to 256 values
 
   {
     __attribute__ ((aligned (32))) complex double values[] = {1, 2, 3, 0};
