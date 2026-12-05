@@ -12,8 +12,12 @@
 #include <math.h>
 #include "xalloc.h"
 
+// Karatsuba hands over to the basecase below this size (AL*BL)
 #define BASECASE_THRESH 400
-#define KARATZUBA_THRESH 2500
+// Below this size (AL*BL) schoolbook multiplication beats the FFT. Measured:
+// they meet at about 95x95 words, and Karatsuba is not faster than either of
+// them anywhere.
+#define FFT_THRESH 9000
 
 #define max(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
 #define min(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a < _b ? _a : _b; })
@@ -612,9 +616,8 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
       uint64_t r = (uint64_t)AT[0]*BT[0];
       CT[0] = r & 0xffffffff;
       CT[1] = r >> 32;
-    } else if(CL < KARATZUBA_THRESH) {
-      // Regresses to basecase automatically, so skip one check.
-      _karatzuba_mul(CT, CL, AT, AL, BT, BL);
+    } else if(AL*BL < FFT_THRESH) {
+      _basecase_mul(CT, CL, AT, AL, BT, BL);
     } else {
 #ifdef DEBUG
       uint32_t AC = checksum(AT, AL);
