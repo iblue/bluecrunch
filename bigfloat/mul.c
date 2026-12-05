@@ -263,95 +263,30 @@ void static inline _ll_add(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uin
 #endif
 }
 
+// CT -= AT. The result must not be negative.
 void static inline _ll_sub_inplace(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL) {
-  if(AL==0) {
-    return;
-  }
 #ifdef DEBUG
   uint32_t CCb = checksum(CT, CL);
   uint32_t CA  = checksum(AT, AL);
 #endif
 
-  uint64_t* CT64 = (uint64_t*) CT;
-  size_t    CL64 = CL/2;
-  uint64_t* AT64 = (uint64_t*) AT;
-  size_t    AL64 = AL/2;
-
-  int carry = 0;
-  size_t i64;
-  size_t i32;
-
-  // FIXME: later
-#ifdef DEBUG
-  if(CL<AL) {
-    printf("_ll_sub_inplace CL = %ld, AL = %ld\n", CL, AL);
-    printf("inplace sub error\n");
-    abort();
+  uint64_t borrow = 0;
+  size_t i;
+  for(i = 0; i < AL; i++) {
+    uint64_t diff = (uint64_t)CT[i] - AT[i] - borrow;
+    CT[i]  = (uint32_t)diff;
+    borrow = diff >> 63;
   }
-#endif
-
-  // Operate on 64 bits first
-  for(i64 = 0;i64<AL64;i64++) {
-    uint64_t a = CT64[i64];
-    uint64_t b = AT64[i64];
-    uint64_t c = a - b - carry;
-    carry = (c>a);
-    CT64[i64] = c;
-  }
-
-  // Now, if there is an odd number of coefs in AL, we need to handle one 32
-  // bit sub
-  if(AL%2 == 1) {
-    i32 = i64*2;
-
-    uint32_t a = CT[i32];
-    uint32_t b = AT[i32];
-    uint32_t c = a - b - carry;
-    carry = (c>a);
-    CT[i32] = c;
-    i32++;
-
-    // Now, if there is more in CT we need to handle another 32 bit addition to
-    // carry out and realign
-    if(i32<CL) {
-      uint32_t a = CT[i32];
-      uint32_t c = a - carry;
-      carry = (c>a);
-      CT[i32] = c;
-    }
-    i64++; // We have calculated another 64 bits.
-  }
-
-  // Now carry out
-  for(;i64<CL64;i64++) {
-    uint64_t a = CT64[i64];
-    uint64_t c = a - carry;
-    carry = (c>a);
-    CT64[i64] = c;
-
-    // If there is nothing more to carry, we can return early;
-    if(carry == 0) {
-      return;
-    }
-  }
-
-  // Now another 32 bits if there is still some carry left
-  if(CL%2 == 1) {
-    i32 = i64*2;
-
-    uint32_t a = CT[i32];
-    uint32_t c = a - carry;
-    carry = (c>a);
-    CT[i32] = c;
-    i32++;
+  for(; borrow && i < CL; i++) {
+    borrow = (CT[i] == 0);
+    CT[i]--;
   }
 
   // if we are at the end and there is still carry, we fucked up.
-  if(carry) {
+  if(borrow) {
     printf("Carry Error\n");
     abort();
   }
-
 
 #ifdef DEBUG
   if(checksum(CT, CL) != checksum_sub(CCb, CA)) {
@@ -488,10 +423,9 @@ void _karatzuba_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *
 #ifdef DEBUG
   printf("T2L = %ld, Z0L = %ld\n", T2L, Z0L);
 #endif
-  // usually there are trailing (== msb) zeroes. if not, this breaks and will be catched
-  // by checksumming.
+  // Z0 <= T2, so words of Z0 beyond the length of T2 are zero.
   if(T2L<Z0L) {
-    Z0L = T2L-1;
+    Z0L = T2L;
 #ifdef DEBUG
   printf("[adjusted] T2L = %ld, Z0L = %ld\n", T2L, Z0L);
 #endif
@@ -505,7 +439,7 @@ void _karatzuba_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *
   printf("T2L = %ld, Z2L = %ld\n", T2L, Z2L);
 #endif
   if(T2L<Z2L) {
-    Z2L = T2L-1;
+    Z2L = T2L;
 #ifdef DEBUG
   printf("[adjusted] T2L = %ld, Z2L = %ld\n", T2L, Z2L);
 #endif
@@ -642,7 +576,6 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
       CT[1] = r >> 32;
     } else if(CL < KARATZUBA_THRESH) {
       // Regresses to basecase automatically, so skip one check.
-      // FIXME: Karatzuba broken (ASAN) - Fix later
       _karatzuba_mul(CT, CL, AT, AL, BT, BL);
     } else {
 #ifdef DEBUG
