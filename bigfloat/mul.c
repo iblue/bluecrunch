@@ -136,17 +136,36 @@ static size_t fft_points(size_t words, int bits) {
   return (32*words + bits-1) / bits + 1;
 }
 
-// Transform length for a product of AL by BL words: every complex value holds
-// two of its points.
-static size_t fft_plan_length(size_t AL, size_t BL, int bits) {
-  size_t length = fft_length((fft_points(AL, bits) + fft_points(BL, bits) + 1) / 2);
+// Transform length to compute the words [from, upto) of an AL by BL word
+// product. Every complex value holds two points.
+//
+// The convolution is negacyclic: whatever does not fit the transform wraps
+// around and is subtracted at the bottom. For the whole product (from = 0)
+// everything has to fit. Otherwise only the operands and the words up to `upto`
+// have to, and what wraps has to stay below word `from`.
+static size_t fft_plan_length(size_t AL, size_t BL, size_t from, size_t upto, int bits) {
+  size_t pa = fft_points(AL, bits);
+  size_t pb = fft_points(BL, bits);
+  size_t points = pa + pb;
+
+  if(from >= 4) {
+    size_t wraps = AL + BL > from ? AL + BL - from + 3 : 3; // words that may wrap
+    size_t needed = pa > pb ? pa : pb;
+    size_t below  = (32*upto + bits-1) / bits;
+    size_t above  = (32*wraps + bits-1) / bits + 1;
+    if(below > needed) needed = below;
+    if(above > needed) needed = above;
+    if(needed < points) points = needed;
+  }
+
+  size_t length = fft_length((points + 1) / 2);
   return length < 4 ? 4 : length; // the loops handle values in pairs
 }
 
-// Picks the bits per point and the transform length to multiply AL by BL words.
-static size_t fft_plan(size_t AL, size_t BL, int *bits_per_point) {
+// Picks the bits per point and the transform length
+static size_t fft_plan(size_t AL, size_t BL, size_t from, size_t upto, int *bits_per_point) {
   for(int bits = 21; ; bits--) {
-    size_t length = fft_plan_length(AL, BL, bits);
+    size_t length = fft_plan_length(AL, BL, from, upto, bits);
 
     if(bits <= fft_max_bits(length) || bits == 7) {
       *bits_per_point = bits;
@@ -158,16 +177,13 @@ static size_t fft_plan(size_t AL, size_t BL, int *bits_per_point) {
 // Transform length needed for a product of the given number of words
 size_t fft_mul_length(size_t product_words) {
   int bits_per_point;
-  return fft_plan(product_words/2, product_words - product_words/2, &bits_per_point);
+  return fft_plan(product_words/2, product_words - product_words/2, 0, product_words, &bits_per_point);
 }
 
-// Multiplies C = A*B using FFT where C = CL integers in CT, etc.
-// CT, CL = target ptr and length
-// AT, AL = source 1 ptr and length
-// BT, BL = source 2 ptr and length
-int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL) {
+// Words [0, CL) of A*B, of which those from `from` on have to be right
+static int fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL, size_t from) {
   int bits_per_point;
-  size_t length = fft_plan(AL, BL, &bits_per_point);
+  size_t length = fft_plan(AL, BL, from, CL, &bits_per_point);
 
   // If the arguments are the same, we skip one conversion.
   char needB = (AT != BT || AL != BL);
@@ -236,7 +252,36 @@ int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, siz
     fprintf(stderr, "Warning: FFT rounding error %.3f with %d bits per point (%zu words), retrying\n",
       error, bits_per_point, CL);
     bits_per_point--;
-    length = fft_plan_length(AL, BL, bits_per_point);
+    length = fft_plan_length(AL, BL, from, CL, bits_per_point);
+  }
+}
+
+// Multiplies C = A*B using FFT where C = CL integers in CT, etc.
+// CT, CL = target ptr and length
+// AT, AL = source 1 ptr and length
+// BT, BL = source 2 ptr and length
+int _fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL) {
+  return fft_mul(CT, CL, AT, AL, BT, BL, 0);
+}
+
+// The words [from, upto) of A*B, in CT[from..upto) of the upto words of CT.
+// They may be one unit too small in word `from` (a borrow from what wrapped
+// around), the words below are garbage. With a shorter transform than the whole
+// product needs.
+void bigfloat_mul_middle(uint32_t *CT, size_t upto, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL, size_t from) {
+  // Words of the operands at and above `upto` do not reach the result
+  if(AL > upto) AL = upto;
+  if(BL > upto) BL = upto;
+
+  if(AL*BL < FFT_THRESH) {
+    // The basecase writes the whole product
+    uint32_t full[AL + BL];
+    _basecase_mul(full, AL + BL, AT, AL, BT, BL);
+    for(size_t i = 0; i < upto; i++) {
+      CT[i] = i < AL + BL ? full[i] : 0;
+    }
+  } else {
+    fft_mul(CT, upto, AT, AL, BT, BL, from);
   }
 }
 

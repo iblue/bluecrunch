@@ -5,6 +5,8 @@
 #include "bench.h"
 #include "math.h"
 #include "bigfloat.h"
+#include "mul.h"
+#include "xalloc.h"
 
 #define OLDBASE (4294967296)
 #define NEWBASE (1000000000) // If we increase this by one digit, it will be faster (but more risk of overflow)
@@ -243,18 +245,29 @@ void convert_rec(bigfloat_t s, size_t k, const bigfloat_t y, size_t n, size_t g)
     bigfloat_alloc(yh, y->len-(n-nh));
     memcpy(yh->coef, y->coef+(n-nh), yh->len*sizeof(uint32_t));
 
-    // yl = b^(k-kl)*y mod (2^32)^n bdiv (2^32)^(n-nl)
+    // yl = b^(k-kl)*y mod (2^32)^n bdiv (2^32)^(n-nl), i.e. the words
+    // [n-nl, n) of the product: a middle product.
+    //
+    // b = 10^9 = 2^9*5^9, so more than a quarter of the words of a power of it
+    // are low zeros. They only shift the product: skip them, and with them the
+    // same number of words at the top of y.
+    const _bigfloat_struct *power = radix_conv_table[find(k-kl)];
+    size_t zeros = 0;
+    while(zeros < n - nl && power->coef[zeros] == 0) {
+      zeros++;
+    }
+
+    size_t from = n - nl - zeros;
+    size_t upto = n - zeros;
+    uint32_t *product = (uint32_t*)xmalloc(upto * sizeof(uint32_t));
+    bigfloat_mul_middle(product, upto, y->coef, y->len < upto ? y->len : upto,
+      power->coef + zeros, power->len - zeros, from);
+
     bigfloat_t yl;
     bigfloat_new(yl);
-
-    // TODO: Performance: This can be done as middle product
-    //printf("using table for %ld\n", k-kl);
-    bigfloat_mul(yl, y, radix_conv_table[find(k-kl)], 0);
-
-    yl->len = n; // yl <- yl mod (2^32)^n
-    uint32_t *yl_coef_ptr = yl->coef;
-    yl->coef += (n - nl); // bdiv (2^32)^(n-nl)
-    yl->len  -= (n - nl); // vvvvvvvvvvvvvvvvv
+    bigfloat_alloc(yl, nl);
+    memcpy(yl->coef, product + from, nl * sizeof(uint32_t));
+    free(product);
 
     // Recurse
     bigfloat_t sh;
@@ -313,7 +326,6 @@ void convert_rec(bigfloat_t s, size_t k, const bigfloat_t y, size_t n, size_t g)
     bigfloat_free(sl);
 
     bigfloat_free(yh);
-    yl->coef = yl_coef_ptr;
     bigfloat_free(yl);
   }
 }
