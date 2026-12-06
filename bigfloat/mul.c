@@ -176,21 +176,17 @@ size_t fft_mul_length(size_t product_words) {
   return fft_plan(product_words/2, product_words - product_words/2, 0, product_words, &bits_per_point);
 }
 
-// The points of a number, weighted and transformed
-static complex double* fft_transform(const uint32_t *W, size_t WL, size_t length, int bits, const rac_weights *weights) {
+// The points of a number, weighted, not transformed yet
+static complex double* fft_points_of(const uint32_t *W, size_t WL, size_t length, int bits, const rac_weights *weights) {
   complex double *T = (complex double*)xmalloc_aligned(length * sizeof(complex double));
   rac_load(T, length, W, WL, bits, weights);
-  fft_forward(T, length);
   return T;
 }
 
-// Multiplies two transforms (into Ta), transforms back and carries into the CL
-// words of CT. Returns the rounding error. If that is too high, CT is untouched.
-static double fft_finish(complex double *Ta, complex double *Tb, size_t length, int bits,
+// Ta holds the convolution, unscaled and weighted: carry it into the CL words of
+// CT. Returns the rounding error. If that is too high, CT is untouched.
+static double fft_finish(complex double *Ta, size_t length, int bits,
     const rac_weights *weights, uint32_t *CT, size_t CL) {
-  fft_pointwise(Ta, Tb, length);
-  fft_inverse(Ta, length);
-
   // The result must be (close to) integers
   double error = rac_unweight(Ta, length, weights);
   if(error <= FFT_MAX_ROUNDING_ERROR) {
@@ -219,18 +215,20 @@ static int fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *B
       #pragma omp taskgroup
       {
         #pragma omp task shared(Ta, weights)
-        Ta = fft_transform(AT, AL, length, bits_per_point, &weights);
-        Tb = fft_transform(BT, BL, length, bits_per_point, &weights);
+        Ta = fft_points_of(AT, AL, length, bits_per_point, &weights);
+        Tb = fft_points_of(BT, BL, length, bits_per_point, &weights);
       }
     } else {
-      Ta = fft_transform(AT, AL, length, bits_per_point, &weights);
+      Ta = fft_points_of(AT, AL, length, bits_per_point, &weights);
     }
 
-    double error = fft_finish(Ta, needB ? Tb : Ta, length, bits_per_point, &weights, CT, CL);
+    fft_convolve(Ta, needB ? Tb : Ta, length);
+    _mm_free(Tb);
+
+    double error = fft_finish(Ta, length, bits_per_point, &weights, CT, CL);
 
     rac_weights_free(&weights);
     _mm_free(Ta);
-    _mm_free(Tb);
 
     if(error <= FFT_MAX_ROUNDING_ERROR) {
       return bits_per_point;
@@ -255,7 +253,8 @@ size_t fft_mul_plan(size_t AL, size_t BL, size_t from, size_t upto, int *bits_pe
 void fft_cache(fft_cached *cached, const uint32_t *BT, size_t BL, size_t length, int bits) {
   rac_weights weights;
   rac_weights_init(&weights, length);
-  cached->values = fft_transform(BT, BL, length, bits, &weights);
+  cached->values = fft_points_of(BT, BL, length, bits, &weights);
+  fft_forward(cached->values, length);
   cached->length = length;
   cached->bits   = bits;
   rac_weights_free(&weights);
@@ -269,8 +268,9 @@ void fft_cache_free(fft_cached *cached) {
 int fft_mul_cached(uint32_t *CT, size_t CL, const uint32_t *AT, size_t AL, const fft_cached *b) {
   rac_weights weights;
   rac_weights_init(&weights, b->length);
-  complex double *Ta = fft_transform(AT, AL, b->length, b->bits, &weights);
-  double error = fft_finish(Ta, b->values, b->length, b->bits, &weights, CT, CL);
+  complex double *Ta = fft_points_of(AT, AL, b->length, b->bits, &weights);
+  fft_convolve_transformed(Ta, b->values, b->length);
+  double error = fft_finish(Ta, b->length, b->bits, &weights, CT, CL);
   rac_weights_free(&weights);
   _mm_free(Ta);
   return error <= FFT_MAX_ROUNDING_ERROR;

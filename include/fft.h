@@ -22,6 +22,7 @@ extern int twiddle_table_size;
 
 void fourstep_forward(complex double*, size_t);
 void fourstep_inverse(complex double*, size_t);
+void fourstep_convolve(complex double*, complex double*, size_t, int ready);
 void fourstep_ensure(size_t max_length);
 void fourstep_free();
 
@@ -34,6 +35,11 @@ void fft_free_table();
 size_t fft_length(size_t source_length);
 void fft_forward(complex double*, size_t);
 void fft_inverse(complex double*, size_t);
+
+// a = inverse(forward(a) * forward(b)). b is used up, a == b squares.
+void fft_convolve(complex double *a, complex double *b, size_t length);
+// The same with b already transformed by fft_forward, b is not changed
+void fft_convolve_transformed(complex double *a, complex double *b, size_t length);
 
 // Pointwise multiply an array of complex data points.
 void fft_pointwise(complex double*, complex double*, size_t);

@@ -466,3 +466,28 @@ void fft_inverse(complex double *T, size_t length) {
   }
 }
 
+
+void fft_convolve(complex double *a, complex double *b, size_t length) {
+  if(length >= FOURSTEP_MIN && table_select(length) < twiddle_table_size) {
+    fourstep_convolve(a, b, length, 0);
+    return;
+  }
+
+  if(a != b) {
+    fft_forward(b, length);
+  }
+  fft_forward(a, length);
+  fft_pointwise(a, b, length);
+  fft_inverse(a, length);
+}
+
+void fft_convolve_transformed(complex double *a, complex double *b, size_t length) {
+  if(length >= FOURSTEP_MIN && table_select(length) < twiddle_table_size) {
+    fourstep_convolve(a, b, length, 1);
+    return;
+  }
+
+  fft_forward(a, length);
+  fft_pointwise(a, b, length);
+  fft_inverse(a, length);
+}

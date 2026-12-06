@@ -374,6 +374,35 @@ static void rows_inverse(complex double *T, size_t n) {
   store_rows(T, buf, n);
 }
 
+// Four rows of length n of a convolution: transform both, multiply, transform
+// back, all while they are in the buffers. b is only read. If it is already
+// transformed (ready) it is used as it is, and a == b squares.
+static void rows_convolve(complex double *a, const complex double *b, size_t n, int ready) {
+  double x[n*ROW] __attribute__((aligned(64)));
+  load_rows(x, a, n);
+  batch_forward(x, n);
+
+  if(a == b) {
+    for(size_t i = 0; i < n; i++) {
+      cvec v = cv_load(x + i*ROW);
+      cv_store(x + i*ROW, cv_mul(v, v.re, v.im));
+    }
+  } else {
+    double y[n*ROW] __attribute__((aligned(64)));
+    load_rows(y, b, n);
+    if(!ready) {
+      batch_forward(y, n);
+    }
+    for(size_t i = 0; i < n; i++) {
+      cvec v = cv_load(y + i*ROW);
+      cv_store(x + i*ROW, cv_mul(cv_load(x + i*ROW), v.re, v.im));
+    }
+  }
+
+  batch_inverse(x, n);
+  store_rows(a, x, n);
+}
+
 // Number of tasks for a loop over `items`, with about `per_task` of them each.
 //
 // Do not ask for more than a few per thread: libgomp runs a whole taskloop in
@@ -435,6 +464,42 @@ void fourstep_inverse(complex double *T, size_t M) {
   #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1)))
   for(size_t c = 0; c < n2; c += LANES) {
     columns_inverse(T, plan, c);
+  }
+}
+
+// a = inverse(forward(a) * forward(b)), without writing the transforms back to
+// memory between the steps: the rows are transformed, multiplied and
+// transformed back in one visit. If ready, b already is its transform.
+// Otherwise b is used up. a == b squares.
+void fourstep_convolve(complex double *a, complex double *b, size_t M, int ready) {
+  const fourstep_plan *plan = &plans[_table_select(M)];
+  size_t n1 = plan->n1;
+  size_t n2 = plan->n2;
+  int transform_b = !ready && a != b;
+
+  #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1)))
+  for(size_t c = 0; c < n2; c += LANES) {
+    columns_forward(a, plan, c);
+    if(transform_b) {
+      columns_forward(b, plan, c);
+    }
+  }
+
+  if(n2 <= LEAF_MAX) {
+    #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n1/LANES, grain(n2)))
+    for(size_t r = 0; r < n1; r += LANES) {
+      rows_convolve(a + r*n2, b + r*n2, n2, ready);
+    }
+  } else {
+    #pragma omp taskloop num_tasks(tasks_for(n1, 1))
+    for(size_t r = 0; r < n1; r++) {
+      fourstep_convolve(a + r*n2, b + r*n2, n2, ready);
+    }
+  }
+
+  #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1)))
+  for(size_t c = 0; c < n2; c += LANES) {
+    columns_inverse(a, plan, c);
   }
 }
 
