@@ -14,10 +14,6 @@
 
 // Karatsuba hands over to the basecase below this size (AL*BL)
 #define BASECASE_THRESH 400
-// Below this size (AL*BL) schoolbook multiplication beats the FFT. Measured:
-// they meet at about 95x95 words, and Karatsuba is not faster than either of
-// them anywhere.
-#define FFT_THRESH 9000
 
 #define max(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
 #define min(a,b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a < _b ? _a : _b; })
@@ -180,6 +176,30 @@ size_t fft_mul_length(size_t product_words) {
   return fft_plan(product_words/2, product_words - product_words/2, 0, product_words, &bits_per_point);
 }
 
+// The points of a number, weighted and transformed
+static complex double* fft_transform(const uint32_t *W, size_t WL, size_t length, int bits, const rac_weights *weights) {
+  complex double *T = (complex double*)xmalloc_aligned(length * sizeof(complex double));
+  rac_load(T, length, W, WL, bits, weights);
+  fft_forward(T, length);
+  return T;
+}
+
+// Multiplies two transforms (into Ta), transforms back and carries into the CL
+// words of CT. Returns the rounding error. If that is too high, CT is untouched.
+static double fft_finish(complex double *Ta, complex double *Tb, size_t length, int bits,
+    const rac_weights *weights, uint32_t *CT, size_t CL) {
+  fft_pointwise(Ta, Tb, length);
+  fft_inverse(Ta, length);
+
+  // The result must be (close to) integers
+  double error = rac_unweight(Ta, length, weights);
+  if(error <= FFT_MAX_ROUNDING_ERROR) {
+    // Convert including carryout
+    rac_carry(Ta, length, CT, CL, bits);
+  }
+  return error;
+}
+
 // Words [0, CL) of A*B, of which those from `from` on have to be right
 static int fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL, size_t from) {
   int bits_per_point;
@@ -189,62 +209,34 @@ static int fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *B
   char needB = (AT != BT || AL != BL);
 
   while(1) {
-    //  Allocate FFT arrays
-    complex double *Ta = (complex double*)xmalloc_aligned(length * sizeof(complex double));
-    complex double *Tb = NULL;
-
-    if(needB) {
-      Tb = (complex double*)xmalloc_aligned(length * sizeof(complex double));
-    }
-
     rac_weights weights;
     rac_weights_init(&weights, length);
 
-    //  Convert Numbers to FFT
-    rac_load(Ta, length, AT, AL, bits_per_point, &weights);
-
-    if(needB) {
-      rac_load(Tb, length, BT, BL, bits_per_point, &weights);
-    }
+    complex double *Ta = NULL;
+    complex double *Tb = NULL;
 
     if(needB) {
       #pragma omp taskgroup
       {
-        #pragma omp task
-        fft_forward(Ta, length);
-        fft_forward(Tb, length);
+        #pragma omp task shared(Ta, weights)
+        Ta = fft_transform(AT, AL, length, bits_per_point, &weights);
+        Tb = fft_transform(BT, BL, length, bits_per_point, &weights);
       }
     } else {
-      fft_forward(Ta, length);
+      Ta = fft_transform(AT, AL, length, bits_per_point, &weights);
     }
 
-    // Pointwise multiply
-    if(needB) {
-      fft_pointwise(Ta, Tb, length);
-    } else {
-      fft_pointwise(Ta, Ta, length);
-    }
+    double error = fft_finish(Ta, needB ? Tb : Ta, length, bits_per_point, &weights, CT, CL);
 
-    if(needB) {
-      _mm_free(Tb);
-    }
-
-    fft_inverse(Ta, length);
-
-    // The result must be (close to) integers. If it is not, the points were too
-    // wide for these operands: do it again with narrower ones.
-    double error = rac_unweight(Ta, length, &weights);
     rac_weights_free(&weights);
+    _mm_free(Ta);
+    _mm_free(Tb);
 
     if(error <= FFT_MAX_ROUNDING_ERROR) {
-      // Convert including carryout
-      rac_carry(Ta, length, CT, CL, bits_per_point);
-      _mm_free(Ta);
       return bits_per_point;
     }
 
-    _mm_free(Ta);
-
+    // The points were too wide for these operands: do it again with narrower ones.
     if(bits_per_point == 7) {
       fprintf(stderr, "FFT multiplication too imprecise (%zu words)\n", CL);
       abort();
@@ -254,6 +246,34 @@ static int fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *B
     bits_per_point--;
     length = fft_plan_length(AL, BL, from, CL, bits_per_point);
   }
+}
+
+size_t fft_mul_plan(size_t AL, size_t BL, size_t from, size_t upto, int *bits_per_point) {
+  return fft_plan(AL, BL, from, upto, bits_per_point);
+}
+
+void fft_cache(fft_cached *cached, const uint32_t *BT, size_t BL, size_t length, int bits) {
+  rac_weights weights;
+  rac_weights_init(&weights, length);
+  cached->values = fft_transform(BT, BL, length, bits, &weights);
+  cached->length = length;
+  cached->bits   = bits;
+  rac_weights_free(&weights);
+}
+
+void fft_cache_free(fft_cached *cached) {
+  _mm_free(cached->values);
+  cached->values = NULL;
+}
+
+int fft_mul_cached(uint32_t *CT, size_t CL, const uint32_t *AT, size_t AL, const fft_cached *b) {
+  rac_weights weights;
+  rac_weights_init(&weights, b->length);
+  complex double *Ta = fft_transform(AT, AL, b->length, b->bits, &weights);
+  double error = fft_finish(Ta, b->values, b->length, b->bits, &weights, CT, CL);
+  rac_weights_free(&weights);
+  _mm_free(Ta);
+  return error <= FFT_MAX_ROUNDING_ERROR;
 }
 
 // Multiplies C = A*B using FFT where C = CL integers in CT, etc.
@@ -598,6 +618,25 @@ void _karatzuba_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *
 #endif
 }
 
+// Hands the CL words of a finished product to the target
+static void _set_product(bigfloat_t target, uint32_t *CT, size_t CL, int64_t exp, int sign) {
+  free(target->coef);
+  target->coef = CT;
+  target->len  = CL;
+  target->exp  = exp;
+  target->sign = sign;
+
+  //  Check top words and correct length.
+  if(target->coef[target->len - 1] == 0) {
+    target->len--;
+  }
+  if(target->len > 1000) { // bigger cleanup for larger factors
+    while (target->coef[target->len - 1] == 0) {
+      target->len--;
+    }
+  }
+}
+
 void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p) {
     //  Multiplication
 
@@ -678,23 +717,52 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
 #endif
     }
 
-    free(target->coef);
-    target->coef = CT;
-    target->len  = CL;
-    target->exp  = exp;
-    target->sign = sign;
+    _set_product(target, CT, CL, exp, sign);
 
     #ifdef DEBUG
     bigfloat_print("t", target);
     #endif
+}
 
-    //  Check top words and correct length.
-    if(target->coef[target->len - 1] == 0) {
-      target->len--;
-    }
-    if(target->len > 1000) { // bigger cleanup for larger factors
-      while (target->coef[target->len - 1] == 0) {
-        target->len--;
-      }
-    }
+void bigfloat_mul2(bigfloat_t t1, const bigfloat_t a1, bigfloat_t t2, const bigfloat_t a2, const bigfloat_t b) {
+  size_t BL = b->len;
+
+  // Only worth it if both products go through the FFT
+  if(a1->len * BL < FFT_THRESH || a2->len * BL < FFT_THRESH) {
+    bigfloat_mul(t1, a1, b, 0);
+    bigfloat_mul(t2, a2, b, 0);
+    return;
+  }
+
+  size_t AL = a1->len > a2->len ? a1->len : a2->len;
+  int bits;
+  size_t length = fft_plan(AL, BL, 0, AL + BL, &bits);
+
+  fft_cached cached;
+  fft_cache(&cached, b->coef, BL, length, bits);
+
+  uint32_t *C1 = (uint32_t*) xmalloc(sizeof(uint32_t)*(a1->len + BL));
+  uint32_t *C2 = (uint32_t*) xmalloc(sizeof(uint32_t)*(a2->len + BL));
+  int ok1 = 0, ok2 = 0;
+
+  #pragma omp taskgroup
+  {
+    #pragma omp task shared(ok1, cached)
+    ok1 = fft_mul_cached(C1, a1->len + BL, a1->coef, a1->len, &cached);
+    ok2 = fft_mul_cached(C2, a2->len + BL, a2->coef, a2->len, &cached);
+  }
+  fft_cache_free(&cached);
+
+  if(ok1) {
+    _set_product(t1, C1, a1->len + BL, a1->exp + b->exp, a1->sign == b->sign);
+  } else {
+    free(C1);
+    bigfloat_mul(t1, a1, b, 0); // takes care of too imprecise transforms
+  }
+  if(ok2) {
+    _set_product(t2, C2, a2->len + BL, a2->exp + b->exp, a2->sign == b->sign);
+  } else {
+    free(C2);
+    bigfloat_mul(t2, a2, b, 0);
+  }
 }

@@ -145,14 +145,13 @@ void e_BSR(bigfloat_t P, bigfloat_t Q, uint32_t a, uint32_t b) {
 
   bigfloat_t tmp;
   bigfloat_new(tmp);
-  bigfloat_mul(tmp, P0, Q1, 0);
+  bigfloat_mul2(tmp, P0, Q, Q0, Q1); // P0*Q1 and Q0*Q1
   bigfloat_free(P0);
+  bigfloat_free(Q0);
+  bigfloat_free(Q1);
   bigfloat_add(P, tmp, P1, 0);
   bigfloat_free(tmp);
   bigfloat_free(P1);
-  bigfloat_mul(Q, Q0, Q1, 0);
-  bigfloat_free(Q1);
-  bigfloat_free(Q0);
 
 #ifdef DEBUG
   double tend = wall_clock();

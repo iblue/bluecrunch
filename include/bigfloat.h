@@ -29,6 +29,8 @@ void bigfloat_floor(bigfloat_t target);
 void bigfloat_add(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
 void bigfloat_sub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
 void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
+// t1 = a1*b and t2 = a2*b, transforming b once. The targets must not be operands.
+void bigfloat_mul2(bigfloat_t t1, const bigfloat_t a1, bigfloat_t t2, const bigfloat_t a2, const bigfloat_t b);
 void bigfloat_mului(bigfloat_t a, uint32_t b);
 void bigfloat_mulu(bigfloat_t target, const bigfloat_t a, uint32_t b);
 void bigfloat_div(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
