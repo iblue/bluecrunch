@@ -359,6 +359,43 @@ static void columns_inverse(complex double *T, const fourstep_plan *plan, size_t
   }
 }
 
+// The last pass of a right angle convolution: columns_inverse, and in the same
+// visit the points are unweighted (see rac_unweight) and their distance to the
+// nearest integer and their size are taken. Saves a trip through memory.
+static void columns_inverse_unweight(complex double *T, const fourstep_plan *plan, size_t c0,
+    const rac_weights *w, __m256d *max_error, __m256d *max_size) {
+  double buf[plan->n1*ROW] __attribute__((aligned(64)));
+
+  cv_store(buf, cv_gather(T + c0));
+  for(size_t r = 1; r < plan->n1; r++) {
+    cvec f = row_factors(plan, r, c0);
+    cv_store(buf + r*ROW, cv_mul_conj(cv_gather(T + r*plan->n2 + c0), f.re, f.im));
+  }
+
+  batch_inverse(buf, plan->n1);
+
+  const __m256d scale    = _mm256_set1_pd(1. / ((double)plan->n1 * (double)plan->n2));
+  const __m256d absolute = _mm256_set1_pd(-0.0);
+  __m256d error = *max_error, size = *max_size;
+
+  for(size_t r = 0; r < plan->n1; r++) {
+    size_t j = r*plan->n2 + c0; // a multiple of 4, and the blocks are multiples of 4
+    const complex double *hi = &w->hi[j / w->block];
+    cvec weight = cv_mul(cv_gather(w->lo + j % w->block), BROADCAST_RE(*hi), BROADCAST_IM(*hi));
+    cvec x = cv_mul_conj(cv_load(buf + r*ROW), _mm256_mul_pd(weight.re, scale), _mm256_mul_pd(weight.im, scale));
+    cv_scatter(T + j, x);
+
+    __m256d rr = _mm256_round_pd(x.re, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256d ri = _mm256_round_pd(x.im, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    error = _mm256_max_pd(error, _mm256_andnot_pd(absolute, _mm256_sub_pd(x.re, rr)));
+    error = _mm256_max_pd(error, _mm256_andnot_pd(absolute, _mm256_sub_pd(x.im, ri)));
+    size  = _mm256_max_pd(size,  _mm256_andnot_pd(absolute, x.re));
+    size  = _mm256_max_pd(size,  _mm256_andnot_pd(absolute, x.im));
+  }
+  *max_error = error;
+  *max_size  = size;
+}
+
 // Four rows of length n
 static void rows_forward(complex double *T, size_t n) {
   double buf[n*ROW] __attribute__((aligned(64)));
@@ -471,7 +508,10 @@ void fourstep_inverse(complex double *T, size_t M) {
 // memory between the steps: the rows are transformed, multiplied and
 // transformed back in one visit. If ready, b already is its transform.
 // Otherwise b is used up. a == b squares.
-void fourstep_convolve(complex double *a, complex double *b, size_t M, int ready) {
+//
+// With weights, the result is unweighted in the last pass (weights are used
+// by the outermost call only) and its error is returned, as rac_unweight does.
+static double convolve(complex double *a, complex double *b, size_t M, int ready, const rac_weights *weights) {
   const fourstep_plan *plan = &plans[_table_select(M)];
   size_t n1 = plan->n1;
   size_t n2 = plan->n2;
@@ -493,14 +533,41 @@ void fourstep_convolve(complex double *a, complex double *b, size_t M, int ready
   } else {
     #pragma omp taskloop num_tasks(tasks_for(n1, 1))
     for(size_t r = 0; r < n1; r++) {
-      fourstep_convolve(a + r*n2, b + r*n2, n2, ready);
+      convolve(a + r*n2, b + r*n2, n2, ready, NULL);
     }
+  }
+
+  double error = 0, size = 0;
+  if(weights) {
+    #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1))) reduction(max:error, size)
+    for(size_t c = 0; c < n2; c += LANES) {
+      __m256d max_error = _mm256_setzero_pd(), max_size = _mm256_setzero_pd();
+      columns_inverse_unweight(a, plan, c, weights, &max_error, &max_size);
+      double e[4], s[4];
+      _mm256_storeu_pd(e, max_error);
+      _mm256_storeu_pd(s, max_size);
+      for(int i = 0; i < 4; i++) {
+        if(e[i] > error) error = e[i];
+        if(s[i] > size)  size  = s[i];
+      }
+    }
+    // Points too large for a double to have a fractional part count as an error of 1
+    return size >= 0x1p50 ? 1 : error;
   }
 
   #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1)))
   for(size_t c = 0; c < n2; c += LANES) {
     columns_inverse(a, plan, c);
   }
+  return 0;
+}
+
+void fourstep_convolve(complex double *a, complex double *b, size_t M, int ready) {
+  convolve(a, b, M, ready, NULL);
+}
+
+double fourstep_convolve_unweight(complex double *a, complex double *b, size_t M, int ready, const rac_weights *weights) {
+  return convolve(a, b, M, ready, weights);
 }
 
 ////////////////////////////////////////////////////////////////////////////////

@@ -183,17 +183,14 @@ static complex double* fft_points_of(const uint32_t *W, size_t WL, size_t length
   return T;
 }
 
-// Ta holds the convolution, unscaled and weighted: carry it into the CL words of
-// CT. Returns the rounding error. If that is too high, CT is untouched.
-static double fft_finish(complex double *Ta, size_t length, int bits,
-    const rac_weights *weights, uint32_t *CT, size_t CL) {
-  // The result must be (close to) integers
-  double error = rac_unweight(Ta, length, weights);
+// Ta holds the convolution, unweighted, with the given distance of its points to
+// integers: carry it into the CL words of CT if that is small enough. If it is too
+// high, CT is untouched.
+static void fft_finish(complex double *Ta, size_t length, int bits, double error, uint32_t *CT, size_t CL) {
   if(error <= FFT_MAX_ROUNDING_ERROR) {
     // Convert including carryout
     rac_carry(Ta, length, CT, CL, bits);
   }
-  return error;
 }
 
 // Words [0, CL) of A*B, of which those from `from` on have to be right
@@ -222,10 +219,9 @@ static int fft_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *B
       Ta = fft_points_of(AT, AL, length, bits_per_point, &weights);
     }
 
-    fft_convolve(Ta, needB ? Tb : Ta, length);
+    double error = fft_convolve_unweight(Ta, needB ? Tb : Ta, length, 0, &weights);
     _mm_free(Tb);
-
-    double error = fft_finish(Ta, length, bits_per_point, &weights, CT, CL);
+    fft_finish(Ta, length, bits_per_point, error, CT, CL);
 
     rac_weights_free(&weights);
     _mm_free(Ta);
@@ -269,8 +265,8 @@ int fft_mul_cached(uint32_t *CT, size_t CL, const uint32_t *AT, size_t AL, const
   rac_weights weights;
   rac_weights_init(&weights, b->length);
   complex double *Ta = fft_points_of(AT, AL, b->length, b->bits, &weights);
-  fft_convolve_transformed(Ta, b->values, b->length);
-  double error = fft_finish(Ta, b->length, b->bits, &weights, CT, CL);
+  double error = fft_convolve_unweight(Ta, b->values, b->length, 1, &weights);
+  fft_finish(Ta, b->length, b->bits, error, CT, CL);
   rac_weights_free(&weights);
   _mm_free(Ta);
   return error <= FFT_MAX_ROUNDING_ERROR;

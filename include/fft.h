@@ -58,6 +58,12 @@ void rac_weights_init(rac_weights*, size_t M);
 void rac_weights_free(rac_weights*);
 void rac_load(complex double*, size_t M, const uint32_t*, size_t, int, const rac_weights*);
 double rac_unweight(complex double*, size_t M, const rac_weights*);
+
+// fft_convolve (b is used up) or fft_convolve_transformed (ready), and then
+// rac_unweight, which for long transforms is done in the last pass of the
+// transform. Returns the error of rac_unweight.
+double fft_convolve_unweight(complex double *a, complex double *b, size_t length, int ready, const rac_weights*);
+double fourstep_convolve_unweight(complex double*, complex double*, size_t, int ready, const rac_weights*);
 void rac_carry(const complex double*, size_t M, uint32_t*, size_t, int);
 
 // Truncated FFT

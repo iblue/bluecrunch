@@ -491,3 +491,16 @@ void fft_convolve_transformed(complex double *a, complex double *b, size_t lengt
   fft_pointwise(a, b, length);
   fft_inverse(a, length);
 }
+
+double fft_convolve_unweight(complex double *a, complex double *b, size_t length, int ready, const rac_weights *weights) {
+  if(length >= FOURSTEP_MIN && table_select(length) < twiddle_table_size) {
+    return fourstep_convolve_unweight(a, b, length, ready, weights);
+  }
+
+  if(ready) {
+    fft_convolve_transformed(a, b, length);
+  } else {
+    fft_convolve(a, b, length);
+  }
+  return rac_unweight(a, length, weights);
+}
