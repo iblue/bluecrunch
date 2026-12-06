@@ -13,26 +13,29 @@
 #include "bigfloat.h"
 
 size_t int_to_str(uint32_t val, char* str) {
+  static const char hex[] = "0123456789abcdef";
   for (int i=7;i>=0;i--){
-    int nibble = val % 16;
-    if(nibble < 10) {
-      str[i] = nibble + '0';
-    } else {
-      str[i] = nibble - 10 + 'a';
-    }
-
+    str[i] = hex[val % 16];
     val /= 16;
   }
   return 8;
 }
 
-size_t int_to_str10(uint32_t val, char* str) {
-  for (int i=8;i>=0;i--){
-    int nibble = val % 10;
-    str[i] = nibble + '0';
+// "000102...99"
+static const char digit_pairs[201] =
+  "0001020304050607080910111213141516171819"
+  "2021222324252627282930313233343536373839"
+  "4041424344454647484950515253545556575859"
+  "6061626364656667686970717273747576777879"
+  "8081828384858687888990919293949596979899";
 
-    val /= 10;
+size_t int_to_str10(uint32_t val, char* str) {
+  for (int i=7;i>0;i-=2){ // two digits at a time
+    uint32_t rest = val / 100;
+    memcpy(str+i, digit_pairs + 2*(val - 100*rest), 2);
+    val = rest;
   }
+  str[0] = '0' + val % 10;
   return 9;
 }
 
@@ -86,21 +89,27 @@ size_t bigfloat_to_string(char* string, const bigfloat_t value, size_t digits, i
   size_t words = (digits + 8) / 9;
   size_t min_c = c > words ? c - words : 0;
 
-  if(base == 10) {
-    while(c-->min_c) {
-      string += int_to_str10(value->coef[c], string);
-      if((string - initial_string) >= digits) {
-        break;
-      }
-    }
-  } else {
-    while(c-->min_c) {
-      string += int_to_str(value->coef[c], string);
-      if((string - initial_string) >= digits) {
-        break;
-      }
+  // The words from c-1 downwards, as many as it takes to reach `digits`. Every
+  // word has the same width, so they can be printed in any order.
+  size_t width   = base == 10 ? 9 : 8;
+  size_t written = string - initial_string;
+  size_t count   = 0;
+  if(written < digits) {
+    count = (digits - written + width - 1) / width;
+  }
+  if(count > c - min_c) {
+    count = c - min_c;
+  }
+
+  #pragma omp taskloop if(count > 10000)
+  for(size_t i = 0; i < count; i++) {
+    if(base == 10) {
+      int_to_str10(value->coef[c-1-i], string + i*width);
+    } else {
+      int_to_str(value->coef[c-1-i], string + i*width);
     }
   }
+  string += count * width;
 
   *string++ = '\0';
 
