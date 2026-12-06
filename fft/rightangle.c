@@ -228,43 +228,105 @@ double rac_unweight(complex double *Z, size_t M, const rac_weights *w) {
 }
 
 // Rounds the points of the product and carries them into WL words
+//
+// The points are cut into chunks that are carried independently and joined
+// afterwards. Within a chunk every point depends on the carry of the one before,
+// a chain of two instructions per point, so four chunks at a time go through
+// the same loop: their chains run side by side.
+
+// Point j of the product: real parts first, then the imaginary parts
+static inline __attribute__((always_inline)) double product_point(const double *values, size_t M, size_t j) {
+  return j < M ? values[2*j] : values[2*(j-M)+1];
+}
+
+// Chunk c (points first to last) alone, starting without a carry
+static int64_t carry_chunk(const double *values, size_t M, uint32_t *W, size_t WL, int bits,
+    size_t first, size_t last, size_t word) {
+  const int64_t mask = ((int64_t)1 << bits) - 1;
+  int64_t  carry  = 0;
+  uint64_t buffer = 0;
+  int      fill   = 0;
+
+  for(size_t j = first; j < last; j++) {
+    carry += _mm_cvtsd_si64(_mm_set_sd(product_point(values, M, j))); // round to nearest
+    buffer |= (uint64_t)(carry & mask) << fill;
+    carry >>= bits;
+    fill += bits;
+
+    if(fill >= 32) {
+      if(word < WL) {
+        W[word] = (uint32_t)buffer;
+      }
+      word++;
+      buffer >>= 32;
+      fill -= 32;
+    }
+  }
+  return carry;
+}
+
+// Four full chunks starting at points first, first + CARRY_CHUNK, ... Each lies
+// entirely in the real or entirely in the imaginary parts (M is a multiple of
+// CARRY_CHUNK), and ends within the number, so no checks are needed.
+static void carry_chunks4(const double *values, size_t M, uint32_t *W, int bits,
+    size_t first, size_t chunk_words, int64_t *carries) {
+  const int64_t mask = ((int64_t)1 << bits) - 1;
+  const double *source[4];
+  uint32_t     *target[4];
+  int64_t  carry[4]  = {0, 0, 0, 0};
+  uint64_t buffer[4] = {0, 0, 0, 0};
+  int      fill = 0;
+
+  for(int k = 0; k < 4; k++) {
+    size_t start = first + k*CARRY_CHUNK;
+    source[k] = start < M ? values + 2*start : values + 2*(start - M) + 1;
+    target[k] = W + (start / CARRY_CHUNK) * chunk_words;
+  }
+
+  for(size_t t = 0; t < CARRY_CHUNK; t++) {
+    for(int k = 0; k < 4; k++) {
+      carry[k]  += _mm_cvtsd_si64(_mm_set_sd(source[k][2*t]));
+      buffer[k] |= (uint64_t)(carry[k] & mask) << fill;
+      carry[k] >>= bits;
+    }
+    fill += bits;
+
+    if(fill >= 32) {
+      for(int k = 0; k < 4; k++) {
+        *target[k]++ = (uint32_t)buffer[k];
+        buffer[k] >>= 32;
+      }
+      fill -= 32;
+    }
+  }
+
+  for(int k = 0; k < 4; k++) {
+    carries[k] = carry[k];
+  }
+}
+
 void rac_carry(const complex double *Z, size_t M, uint32_t *W, size_t WL, int bits) {
   const double *values = (const double*)Z;
-  const int64_t mask = ((int64_t)1 << bits) - 1;
   size_t points = (32*WL + bits - 1) / bits;
   size_t chunks = (points + CARRY_CHUNK - 1) / CARRY_CHUNK;
   size_t chunk_words = CARRY_CHUNK / 32 * bits;
   int64_t *carries = (int64_t*)xmalloc(chunks * sizeof(int64_t));
 
-  // Every chunk on its own, starting without a carry
-  #pragma omp taskloop if(chunks > 1)
-  for(size_t c = 0; c < chunks; c++) {
-    size_t first = c * CARRY_CHUNK;
-    size_t last  = first + CARRY_CHUNK < points ? first + CARRY_CHUNK : points;
-    size_t word  = c * chunk_words;
-    int64_t  carry  = 0;
-    uint64_t buffer = 0;
-    int      fill   = 0;
+  // Full chunks in groups of four, the others one by one
+  size_t full   = points / CARRY_CHUNK;
+  size_t groups = M % CARRY_CHUNK == 0 ? full / 4 : 0;
+  size_t units  = groups + (chunks - 4*groups);
 
-    for(size_t j = first; j < last; j++) {
-      // real parts first, then the imaginary parts
-      double x = j < M ? values[2*j] : values[2*(j-M)+1];
-      carry += _mm_cvtsd_si64(_mm_set_sd(x)); // round to nearest
-      buffer |= (uint64_t)(carry & mask) << fill;
-      carry >>= bits;
-      fill += bits;
-
-      if(fill >= 32) {
-        if(word < WL) {
-          W[word] = (uint32_t)buffer;
-        }
-        word++;
-        buffer >>= 32;
-        fill -= 32;
-      }
+  #pragma omp taskloop if(units > 1)
+  for(size_t u = 0; u < units; u++) {
+    if(u < groups) {
+      carry_chunks4(values, M, W, bits, 4*u*CARRY_CHUNK, chunk_words, carries + 4*u);
+    } else {
+      size_t c     = 4*groups + (u - groups);
+      size_t first = c * CARRY_CHUNK;
+      size_t last  = first + CARRY_CHUNK < points ? first + CARRY_CHUNK : points;
+      carries[c] = carry_chunk(values, M, W, WL, bits, first, last, c * chunk_words);
     }
-
-    carries[c] = carry;
   }
 
   // Then add what each chunk carried out to the words above it
