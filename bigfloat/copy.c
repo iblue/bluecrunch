@@ -3,6 +3,14 @@
 #include "bigfloat.h"
 #include "xalloc.h"
 
+void bigfloat_top(bigfloat_t view, const bigfloat_t x, size_t words) {
+  size_t drop = x->len > words ? x->len - words : 0;
+  view->coef = x->coef + drop;
+  view->len  = x->len - drop;
+  view->exp  = x->exp + drop;
+  view->sign = x->sign;
+}
+
 void bigfloat_copy(bigfloat_t target, const bigfloat_t source) {
   bigfloat_free(target);
 

@@ -48,8 +48,14 @@ void bigfloat_div(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
   bigfloat_mul(q, a, rcp, half);
   keep_words(q, half + BIGFLOAT_EXTRA_PRECISION);
 
-  bigfloat_mul(residual, b, q, p);
-  bigfloat_sub(residual, a, residual, p);
+  // a - b*q is small, q being right to about half the precision
+  bigfloat_t top_b;
+  bigfloat_top(top_b, b, p + BIGFLOAT_EXTRA_PRECISION);
+  int64_t top_a = a->exp + (int64_t)a->len;
+  bigfloat_mul_sub_small(residual, top_b, q, a,
+    top_a - (int64_t)(p + BIGFLOAT_EXTRA_PRECISION), // lowest word kept
+    top_a - (int64_t)half + 5);                      // |a - b*q| is below this
+  bigfloat_neg(residual);
 
   bigfloat_mul(correction, residual, rcp, half);
   bigfloat_free(residual);

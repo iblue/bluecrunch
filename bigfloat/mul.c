@@ -724,6 +724,61 @@ void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, siz
     #endif
 }
 
+void bigfloat_mul_sub_small(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, const bigfloat_t c,
+    int64_t low, int64_t high) {
+  // Only the words of the product between low and high are needed: below them is
+  // precision nobody asked for, above them product and c cancel.
+  int64_t e0   = a->exp + b->exp;       // position of word 0 of the product
+  int64_t from = low > e0 ? low - e0 : 0;
+  int64_t upto = high - e0 + 2;         // two words more to tell the sign
+  if(upto <= from) {
+    upto = from + 2;
+  }
+
+  uint32_t *D = (uint32_t*) xmalloc(upto * sizeof(uint32_t));
+  bigfloat_mul_middle(D, upto, a->coef, a->len, b->coef, b->len, from);
+
+  // D = |a*b| - |c| modulo 2^(32*upto)
+  uint64_t borrow = 0;
+  for(int64_t i = from; i < upto; i++) {
+    int64_t pos = e0 + i - c->exp;
+    uint32_t word = pos >= 0 && pos < (int64_t)c->len ? c->coef[pos] : 0;
+    uint64_t difference = (uint64_t)D[i] - word - borrow;
+    D[i]   = (uint32_t)difference;
+    borrow = difference >> 63;
+  }
+
+  // Small and negative differences come out with the top bits set
+  int negative = D[upto-1] >> 31;
+  if(negative) {
+    uint64_t carry = 1;
+    for(int64_t i = from; i < upto; i++) {
+      carry += (uint32_t)~D[i];
+      D[i]   = (uint32_t)carry;
+      carry >>= 32;
+    }
+  }
+
+  int sign = (a->sign == b->sign) ^ negative;
+
+  size_t len = upto - from;
+  while(len > 0 && D[from + len - 1] == 0) {
+    len--;
+  }
+
+  if(len == 0) {
+    bigfloat_zero(target);
+  } else {
+    free(target->coef);
+    target->coef = (uint32_t*) xmalloc(len * sizeof(uint32_t));
+    memcpy(target->coef, D + from, len * sizeof(uint32_t));
+    target->len  = len;
+    target->exp  = e0 + from;
+    target->sign = sign;
+  }
+  free(D);
+}
+
 void bigfloat_mul2(bigfloat_t t1, const bigfloat_t a1, bigfloat_t t2, const bigfloat_t a2, const bigfloat_t b) {
   size_t BL = b->len;
 

@@ -29,6 +29,13 @@ void bigfloat_floor(bigfloat_t target);
 void bigfloat_add(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
 void bigfloat_sub(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
 void bigfloat_mul(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p);
+// target = a*b - c, where c approximates a*b (same sign, and the difference is
+// known to be below 2^(32*high)). Accurate down to word position low, up to a
+// couple of units. Much cheaper than the product. a and b must not be zero.
+void bigfloat_mul_sub_small(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, const bigfloat_t c,
+    int64_t low, int64_t high);
+// A view of the top words of x (no copy, nothing to free)
+void bigfloat_top(bigfloat_t view, const bigfloat_t x, size_t words);
 // t1 = a1*b and t2 = a2*b, transforming b once. The targets must not be operands.
 void bigfloat_mul2(bigfloat_t t1, const bigfloat_t a1, bigfloat_t t2, const bigfloat_t a2, const bigfloat_t b);
 void bigfloat_mului(bigfloat_t a, uint32_t b);

@@ -84,13 +84,15 @@ void bigfloat_rcp(bigfloat_t target, const bigfloat_t a, size_t p) {
   bigfloat_t one;
   bigfloat_new(one);
   bigfloat_set(one, 1);
-  bigfloat_t tmp;
-  bigfloat_new(tmp);
-  bigfloat_mul(tmp, a, T, p);
-  bigfloat_t tmp2;
+
+  // r0*x - 1 is tiny, r0 being right to about s words: only the middle of the
+  // product is needed.
+  bigfloat_t top_a, tmp2;
+  bigfloat_top(top_a, a, p + BIGFLOAT_EXTRA_PRECISION);
   bigfloat_new(tmp2);
-  bigfloat_sub(tmp2, tmp, one, p);
-  bigfloat_free(tmp);
+  bigfloat_mul_sub_small(tmp2, top_a, T, one,
+    -(int64_t)(p + BIGFLOAT_EXTRA_PRECISION) + 1, // lowest word kept
+    5 - (int64_t)s);                              // |r0*x - 1| is below this
   bigfloat_t tmp3;
   bigfloat_new(tmp3);
   bigfloat_mul(tmp3, tmp2, T, p);
