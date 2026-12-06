@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h> // abort
 #include <string.h>
+#include <unistd.h>
 #include <malloc.h>
 #include <pmmintrin.h>
 
@@ -221,6 +222,24 @@ void e(size_t digits){
   task_end(1);
 }
 
+// Large buffers are allocated and freed all the time. By default glibc hands
+// them back to the system every time, and mapping and zeroing the pages again
+// takes a tenth of the run time. Keep them instead, which needs up to a fifth
+// more memory: only if there is plenty of it.
+static void keep_memory_mapped(size_t digits) {
+#ifdef __GLIBC__
+  double needed   = 14.0 * digits; // bytes, generously
+  double physical = (double)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGE_SIZE);
+
+  if(needed < physical / 2) {
+    mallopt(M_MMAP_MAX, 0);
+    mallopt(M_TRIM_THRESHOLD, -1);
+    mallopt(M_ARENA_MAX, 1);
+    mallopt(M_TOP_PAD, 256 << 20);
+  }
+#endif
+}
+
 int main(int argc, char *argv[]) {
   if(argc != 2) {
     printf("Usage %s <number of digits> - Computes Eulers constant\n", argv[0]);
@@ -246,6 +265,8 @@ int main(int argc, char *argv[]) {
   //  of the radix conversion).
   size_t p       = digits / 9 + 2;
   size_t fft_len = fft_mul_length(p + p/2 + 16);
+
+  keep_memory_mapped(digits);
 
   printf("Configuration:\n");
   printf("Digits:           %ld\n", digits);
