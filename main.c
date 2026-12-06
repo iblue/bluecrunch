@@ -1,3 +1,4 @@
+#define _GNU_SOURCE // sched_getaffinity
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
@@ -6,6 +7,7 @@
 #include <stdlib.h> // abort
 #include <string.h>
 #include <unistd.h>
+#include <sched.h>
 #include <malloc.h>
 #include <pmmintrin.h>
 
@@ -222,6 +224,46 @@ void e(size_t digits){
   task_end(1);
 }
 
+// Cores of the machine, without the second thread of each. The transforms keep
+// the execution units of a core busy already, so the extra threads of SMT only
+// add memory traffic and spinning: on 8 cores with 16 threads 100M digits take
+// 14% longer and twice the CPU time. 0 if it cannot be found out.
+static int physical_cores(void) {
+#ifdef __linux__
+  cpu_set_t allowed;
+  if(sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+    return 0;
+  }
+
+  int cores = 0;
+  for(int cpu = 0; cpu < CPU_SETSIZE; cpu++) {
+    if(!CPU_ISSET(cpu, &allowed)) {
+      continue;
+    }
+
+    // The siblings sharing this core: "0,8" or "0-1". The lowest one stands for it.
+    char path[128];
+    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", cpu);
+    FILE *file = fopen(path, "r");
+    int first = cpu;
+    if(file) {
+      if(fscanf(file, "%d", &first) != 1) {
+        first = cpu;
+      }
+      fclose(file);
+    }
+
+    // (or this one, if the lowest is not ours to use)
+    if(first == cpu || first < 0 || first >= CPU_SETSIZE || !CPU_ISSET(first, &allowed)) {
+      cores++;
+    }
+  }
+  return cores;
+#else
+  return 0;
+#endif
+}
+
 // Large buffers are allocated and freed all the time. By default glibc hands
 // them back to the system every time, and mapping and zeroing the pages again
 // takes a tenth of the run time. Keep them instead, which needs up to a fifth
@@ -267,6 +309,14 @@ int main(int argc, char *argv[]) {
   size_t fft_len = fft_mul_length(p + p/2 + 16);
 
   keep_memory_mapped(digits);
+
+  // One thread per core, unless the user said otherwise
+  if(getenv("OMP_NUM_THREADS") == NULL) {
+    int cores = physical_cores();
+    if(cores > 0) {
+      omp_set_num_threads(cores);
+    }
+  }
 
   printf("Configuration:\n");
   printf("Digits:           %ld\n", digits);
