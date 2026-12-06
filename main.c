@@ -198,22 +198,34 @@ void e(size_t digits){
   bigfloat_free(one);
   task_end(1);
 
-  task_start(1, "Writing hex digits");
   size_t output_len = digits+2; // comma, first '2'
   // We add 1 byte for the null terminator and 21 for overflows
   // We write 9 bytes at a time and stop when shit gets too large.
   // So just malloc a bit more and truncate, because I'm lazy.
   char *out = (char*) xmalloc(output_len+22);
-  size_t len = bigfloat_to_string(out, P, output_len, 16);
-  dump_to_file("e-hex.txt", out, len);
-  task_end(1);
+  size_t len;
+  double hex_seconds = 0;
 
-  task_start(1, "Converting to decimal");
+  // Writing the hex file takes one core and a second per gigabyte, while the
+  // conversion keeps all the others busy: do both at once. The conversion
+  // does not change P.
+  task_start(1, "Converting to decimal (writing the hex digits alongside)");
   fflush(stdout);
   bigfloat_t dec;
   bigfloat_new(dec);
-  bigfloat_radix(dec, P);
+  #pragma omp taskgroup
+  {
+    #pragma omp task shared(out, hex_seconds, P, output_len)
+    {
+      double start = wall_clock();
+      size_t hex_len = bigfloat_to_string(out, P, output_len, 16);
+      dump_to_file("e-hex.txt", out, hex_len);
+      hex_seconds = wall_clock() - start;
+    }
+    bigfloat_radix(dec, P);
+  }
   task_end(1);
+  printf("  Hex digits written meanwhile [%f seconds]\n", hex_seconds);
 
   task_start(1, "Writing decimal digits");
   len = bigfloat_to_string(out, dec, output_len, 10);
