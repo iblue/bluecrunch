@@ -13,6 +13,7 @@
 // Copying also avoids the cache conflicts of walking a column with a large power
 // of two stride.
 #include <math.h>
+#include <omp.h>
 #include <stdint.h>
 #include <x86intrin.h>
 #include "fft.h"
@@ -373,7 +374,19 @@ static void rows_inverse(complex double *T, size_t n) {
   store_rows(T, buf, n);
 }
 
-// How many groups of four sequences of the given length make a task
+// Number of tasks for a loop over `items`, with about `per_task` of them each.
+//
+// Do not ask for more than a few per thread: libgomp runs a whole taskloop in
+// the creating thread once it would queue more than 64 tasks per thread, which
+// a grainsize clause does for any long transform.
+static inline size_t tasks_for(size_t items, size_t per_task) {
+  size_t tasks = items / per_task;
+  size_t most  = 8 * (size_t)omp_get_num_threads();
+  if(tasks > most) tasks = most;
+  return tasks ? tasks : 1;
+}
+
+// Groups of four sequences of the given length that make a task worthwhile
 static inline size_t grain(size_t length) {
   size_t groups = PARALLEL_VALUES / (LANES * length);
   return groups ? groups : 1;
@@ -384,18 +397,18 @@ void fourstep_forward(complex double *T, size_t M) {
   size_t n1 = plan->n1;
   size_t n2 = plan->n2;
 
-  #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) grainsize(grain(n1))
+  #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1)))
   for(size_t c = 0; c < n2; c += LANES) {
     columns_forward(T, plan, c);
   }
 
   if(n2 <= LEAF_MAX) {
-    #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) grainsize(grain(n2))
+    #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n1/LANES, grain(n2)))
     for(size_t r = 0; r < n1; r += LANES) {
       rows_forward(T + r*n2, n2);
     }
   } else {
-    #pragma omp taskloop grainsize(1)
+    #pragma omp taskloop num_tasks(tasks_for(n1, 1))
     for(size_t r = 0; r < n1; r++) {
       fourstep_forward(T + r*n2, n2);
     }
@@ -408,18 +421,18 @@ void fourstep_inverse(complex double *T, size_t M) {
   size_t n2 = plan->n2;
 
   if(n2 <= LEAF_MAX) {
-    #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) grainsize(grain(n2))
+    #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n1/LANES, grain(n2)))
     for(size_t r = 0; r < n1; r += LANES) {
       rows_inverse(T + r*n2, n2);
     }
   } else {
-    #pragma omp taskloop grainsize(1)
+    #pragma omp taskloop num_tasks(tasks_for(n1, 1))
     for(size_t r = 0; r < n1; r++) {
       fourstep_inverse(T + r*n2, n2);
     }
   }
 
-  #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) grainsize(grain(n1))
+  #pragma omp taskloop if(M >= 2*PARALLEL_VALUES) num_tasks(tasks_for(n2/LANES, grain(n1)))
   for(size_t c = 0; c < n2; c += LANES) {
     columns_inverse(T, plan, c);
   }
