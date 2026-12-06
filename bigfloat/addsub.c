@@ -79,6 +79,46 @@ static void _bigfloat_span(const bigfloat_t a, const bigfloat_t b, int64_t *top,
   *bot = min(x->exp, y->exp);
 }
 
+// r = x + y + carry over n words, returns the carry out. x or y may be NULL,
+// meaning zeros.
+static uint32_t _add_words(uint32_t *r, const uint32_t *x, const uint32_t *y, size_t n, uint32_t carry) {
+  size_t i = 0;
+
+  if(x && y) {
+    for(; i+2 <= n; i+=2) { // two words at a time
+      uint64_t a, b, sum;
+      memcpy(&a, x+i, 8);
+      memcpy(&b, y+i, 8);
+      uint32_t first  = __builtin_add_overflow(a, b, &sum);
+      uint32_t second = __builtin_add_overflow(sum, (uint64_t)carry, &sum);
+      carry = first | second;
+      memcpy(r+i, &sum, 8);
+    }
+    if(i < n) {
+      uint64_t sum = (uint64_t)x[i] + y[i] + carry;
+      r[i]  = (uint32_t)sum;
+      carry = sum >> 32;
+    }
+    return carry;
+  }
+
+  // Only one operand (or none): copy, once the carry has died out
+  const uint32_t *z = x ? x : y;
+  for(; i < n && carry; i++) {
+    uint64_t sum = (uint64_t)(z ? z[i] : 0) + carry;
+    r[i]  = (uint32_t)sum;
+    carry = sum >> 32;
+  }
+  if(i < n) {
+    if(z) {
+      memcpy(r+i, z+i, (n-i)*sizeof(uint32_t));
+    } else {
+      memset(r+i, 0, (n-i)*sizeof(uint32_t));
+    }
+  }
+  return carry;
+}
+
 void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, size_t p) {
   int64_t top, bot;
   _bigfloat_span(a, b, &top, &bot);
@@ -104,18 +144,31 @@ void _bigfloat_uadd(bigfloat_t target, const bigfloat_t a, const bigfloat_t b, s
   //  which have to stay intact while the result is built.
   uint32_t *coef = (uint32_t*) xmalloc(sizeof(uint32_t)*(TL + 1));
 
-  //  Add
+  //  Add. Cut [bot, top) where an operand starts or ends, so that each piece has
+  //  the same operands throughout.
   int64_t start = bot;
-  uint32_t carry = 0;
-  for (size_t c = 0; bot < top; bot++, c++){
-    uint64_t word = (uint64_t)_bigfloat_word_at(a, bot) +
-      (uint64_t)_bigfloat_word_at(b, bot) + (uint64_t)carry;
-    carry = 0;
-    if (word >= 0x100000000){
-      word -= 0x100000000;
-      carry = 1;
+  int64_t a_end = a->exp + (int64_t)a->len;
+  int64_t b_end = b->exp + (int64_t)b->len;
+  int64_t cuts[6] = {bot, a->exp, a_end, b->exp, b_end, top};
+  for(int i = 1; i < 6; i++) { // clip and sort
+    int64_t cut = max(bot, min(top, cuts[i]));
+    int j = i;
+    for(; j > 0 && cuts[j-1] > cut; j--) {
+      cuts[j] = cuts[j-1];
     }
-    coef[c] = word;
+    cuts[j] = cut;
+  }
+
+  uint32_t carry = 0;
+  for(int i = 0; i < 5; i++) {
+    int64_t from = cuts[i];
+    int64_t to   = cuts[i+1];
+    if(from == to) {
+      continue;
+    }
+    const uint32_t *x = a->len && from >= a->exp && to <= a_end ? a->coef + (from - a->exp) : NULL;
+    const uint32_t *y = b->len && from >= b->exp && to <= b_end ? b->coef + (from - b->exp) : NULL;
+    carry = _add_words(coef + (from - start), x, y, to - from, carry);
   }
 
   //  Compute basic fields.
