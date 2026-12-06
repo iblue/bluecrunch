@@ -242,9 +242,12 @@ void fft_ensure_table(size_t length) {
 
   // Indices grow with the length, so this covers every length up to `largest`.
   twiddle_table_size = largest ? _table_select(largest)+1 : 0;
+
+  fourstep_ensure(largest);
 }
 
 void fft_free_table() {
+  fourstep_free();
   for(size_t i=0;i<twiddle_table_size;i++) {
     _mm_free(twiddle_table[i]);
     _mm_free(twiddle_splits[i].lo);

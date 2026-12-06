@@ -17,6 +17,14 @@ extern complex double* twiddle_table[125];
 extern twiddle_split twiddle_splits[125];
 extern int twiddle_table_size;
 
+// Transforms of at least this length use the four step algorithm (fourstep.c)
+#define FOURSTEP_MIN 1024
+
+void fourstep_forward(complex double*, size_t);
+void fourstep_inverse(complex double*, size_t);
+void fourstep_ensure(size_t max_length);
+void fourstep_free();
+
 // Generate twiddle table
 void fft_ensure_table(size_t);
 size_t table_select(size_t length);

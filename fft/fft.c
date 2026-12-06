@@ -443,7 +443,11 @@ void _fft_inverse_uncached(complex double *T, size_t length) {
 // External interface
 void fft_forward(complex double *T, size_t length) {
   if(table_select(length) < twiddle_table_size) {
-    _fft_forward(T, length);
+    if(length >= FOURSTEP_MIN) {
+      fourstep_forward(T, length);
+    } else {
+      _fft_forward(T, length);
+    }
   } else {
     _fft_forward_uncached(T, length);
   }
@@ -452,7 +456,11 @@ void fft_forward(complex double *T, size_t length) {
 // External interface
 void fft_inverse(complex double *T, size_t length) {
   if(table_select(length) < twiddle_table_size) {
-    _fft_inverse(T, length);
+    if(length >= FOURSTEP_MIN) {
+      fourstep_inverse(T, length);
+    } else {
+      _fft_inverse(T, length);
+    }
   } else {
     _fft_inverse_uncached(T, length);
   }
