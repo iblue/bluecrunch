@@ -217,12 +217,98 @@ void ensure_radix_conversion(size_t k) {
   generate_factors();
 }
 
+static void radix_cache_free(void); // below, with the cache
+
 void free_radix_conversion() {
+  radix_cache_free();
   for(size_t i=0;i<RADIX_CONV_TABLE_SIZE;i++) {
     bigfloat_free(radix_conv_table[i]);
     // Forget the entry, or the next conversion would build on stale exponents
     val_at_idx[i] = 0;
   }
+}
+
+// All nodes on one level of the recursion multiply by the same power, so keep
+// its transform. Only up to this length, the longer ones are used few times and
+// take much memory (16 bytes per value).
+#define RADIX_CACHE_LENGTH ((size_t)1 << 23)
+#define RADIX_CACHE_SLOTS  256
+
+static struct {
+  const uint32_t *words;
+  size_t len;
+  fft_cached transform;
+} radix_cache[RADIX_CACHE_SLOTS];
+static int radix_cache_used = 0;
+
+static const fft_cached* _radix_cache_find(const uint32_t *words, size_t len, size_t length, int bits) {
+  for(int i = 0; i < radix_cache_used; i++) {
+    if(radix_cache[i].words == words && radix_cache[i].len == len &&
+        radix_cache[i].transform.length == length && radix_cache[i].transform.bits == bits) {
+      return &radix_cache[i].transform;
+    }
+  }
+  return NULL;
+}
+
+// The transform of a power, computed if it is not there yet. NULL if there is
+// no room. Entries stay until the conversion is over.
+static const fft_cached* radix_cached(const uint32_t *words, size_t len, size_t length, int bits) {
+  const fft_cached *found;
+
+  #pragma omp critical(radix_cache)
+  found = _radix_cache_find(words, len, length, bits);
+
+  if(found) {
+    return found;
+  }
+
+  // Computed outside of the lock: the transform runs tasks, and waiting for them
+  // while holding it could pick up a task that wants the lock. Two nodes may
+  // then both compute it, one of them is thrown away.
+  fft_cached transform;
+  fft_cache(&transform, words, len, length, bits);
+
+  #pragma omp critical(radix_cache)
+  {
+    found = _radix_cache_find(words, len, length, bits);
+    if(!found && radix_cache_used < RADIX_CACHE_SLOTS) {
+      radix_cache[radix_cache_used].words     = words;
+      radix_cache[radix_cache_used].len       = len;
+      radix_cache[radix_cache_used].transform = transform;
+      found = &radix_cache[radix_cache_used].transform;
+      radix_cache_used++;
+      transform.values = NULL;
+    }
+  }
+
+  fft_cache_free(&transform); // unless it was stored
+  return found;
+}
+
+static void radix_cache_free(void) {
+  for(int i = 0; i < radix_cache_used; i++) {
+    fft_cache_free(&radix_cache[i].transform);
+  }
+  radix_cache_used = 0;
+}
+
+// Words [from, upto) of y times a power, see bigfloat_mul_middle
+static void radix_mul(uint32_t *product, size_t upto, uint32_t *y, size_t AL,
+    uint32_t *power, size_t BL, size_t from) {
+  if(AL * BL >= FFT_THRESH) {
+    int bits;
+    size_t length = fft_mul_plan(AL, BL, from, upto, &bits);
+
+    if(length <= RADIX_CACHE_LENGTH) {
+      const fft_cached *cached = radix_cached(power, BL, length, bits);
+      if(cached && fft_mul_cached(product, upto, y, AL, cached)) {
+        return;
+      }
+    }
+  }
+
+  bigfloat_mul_middle(product, upto, y, AL, power, BL, from);
 }
 
 void convert_rec(bigfloat_t s, size_t k, const bigfloat_t y, size_t n, size_t g) {
@@ -260,8 +346,9 @@ void convert_rec(bigfloat_t s, size_t k, const bigfloat_t y, size_t n, size_t g)
     size_t from = n - nl - zeros;
     size_t upto = n - zeros;
     uint32_t *product = (uint32_t*)xmalloc(upto * sizeof(uint32_t));
-    bigfloat_mul_middle(product, upto, y->coef, y->len < upto ? y->len : upto,
-      power->coef + zeros, power->len - zeros, from);
+    size_t power_len = power->len - zeros < upto ? power->len - zeros : upto;
+    radix_mul(product, upto, y->coef, y->len < upto ? y->len : upto,
+      power->coef + zeros, power_len, from);
 
     bigfloat_t yl;
     bigfloat_new(yl);
