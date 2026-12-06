@@ -88,15 +88,93 @@ static inline __attribute__((always_inline)) double point(const uint32_t *W, siz
   return raw - (top << bits) + carry;
 }
 
+// Four points j to j+3 (j a multiple of 4) at once. Their bits, including the
+// one below each point, lie within 16 bytes: a byte shuffle brings every point
+// into its own 32 bit lane and a multiplication followed by a constant shift
+// does what a per lane shift would. j*bits is 0 or 4 mod 8, which gives two
+// patterns of byte positions and shifts.
+typedef struct {
+  __m128i shuffle[2], multiplier[2];
+  __m128i raw_mask;
+  int bits;
+} unpacker;
+
+static void unpacker_init(unpacker *u, int bits) {
+  u->bits     = bits;
+  u->raw_mask = _mm_set1_epi32((1 << bits) - 1);
+
+  for(int phase = 0; phase < 2; phase++) {
+    uint8_t  bytes[16];
+    uint32_t factors[4];
+    int first = phase ? 3 : 7; // position of the bit below point j
+
+    for(int i = 0; i < 4; i++) {
+      int position = first + i*bits;
+      for(int b = 0; b < 4; b++) {
+        bytes[4*i + b] = (position >> 3) + b;
+      }
+      factors[i] = 1u << (31 - bits - (position & 7));
+    }
+
+    u->shuffle[phase]    = _mm_loadu_si128((const __m128i*)bytes);
+    u->multiplier[phase] = _mm_loadu_si128((const __m128i*)factors);
+  }
+}
+
+static inline __attribute__((always_inline)) __m256d four_points(
+    const unpacker *u, const uint32_t *W, size_t WL, size_t j) {
+  int bits = u->bits;
+  size_t offset = j * bits;
+  size_t from   = (offset - 1) >> 3; // first byte, if j > 0
+
+  // Near the ends of the number, one by one
+  if(offset == 0 || from + 16 > 4*WL) {
+    return _mm256_set_pd(point(W, WL, j+3, bits), point(W, WL, j+2, bits),
+                         point(W, WL, j+1, bits), point(W, WL, j,   bits));
+  }
+
+  int phase = (offset >> 2) & 1;
+  __m128i v = _mm_loadu_si128((const __m128i*)((const uint8_t*)W + from));
+  v = _mm_shuffle_epi8(v, u->shuffle[phase]);
+  v = _mm_mullo_epi32(v, u->multiplier[phase]);
+  v = _mm_srli_epi32(v, 31 - bits); // bits+1 bits: bit below, then the point
+
+  __m128i carry = _mm_and_si128(v, _mm_set1_epi32(1));
+  __m128i raw   = _mm_and_si128(_mm_srli_epi32(v, 1), u->raw_mask);
+  __m128i top   = _mm_srli_epi32(raw, bits - 1);
+  __m128i value = _mm_add_epi32(_mm_sub_epi32(raw, _mm_slli_epi32(top, bits)), carry);
+
+  return _mm256_cvtepi32_pd(value);
+}
+
 // Loads a number of WL words into the M (even) complex values of Z
 void rac_load(complex double *Z, size_t M, const uint32_t *W, size_t WL, int bits, const rac_weights *w) {
+  unpacker u;
+  unpacker_init(&u, bits);
+
   #pragma omp taskloop if(M >= PARALLEL_THRESHOLD)
   for(size_t k = 0; k < w->blocks; k++) {
     size_t start = k * w->block;
     size_t end   = start + w->block < M ? start + w->block : M;
     __m256d hi = _mm256_broadcast_pd((const __m128d*)&w->hi[k]);
 
-    for(size_t j = start; j < end; j += 2) {
+    size_t j = start;
+
+    // Four complex values at a time. Points j go to the real parts, points j+M
+    // to the imaginary parts. (M is a multiple of 4 if the blocks are.)
+    for(; M % 4 == 0 && j + 4 <= end; j += 4) {
+      __m256d re = four_points(&u, W, WL, j);
+      __m256d im = four_points(&u, W, WL, j+M);
+      __m256d low  = _mm256_unpacklo_pd(re, im); // [re0, im0, re2, im2]
+      __m256d high = _mm256_unpackhi_pd(re, im); // [re1, im1, re3, im3]
+
+      __m256d weight = cmul2(_mm256_load_pd((const double*)&w->lo[j - start]), hi);
+      _mm256_store_pd((double*)&Z[j], cmul2(_mm256_permute2f128_pd(low, high, 0x20), weight));
+      weight = cmul2(_mm256_load_pd((const double*)&w->lo[j+2 - start]), hi);
+      _mm256_store_pd((double*)&Z[j+2], cmul2(_mm256_permute2f128_pd(low, high, 0x31), weight));
+    }
+
+    for(; j < end; j += 2) {
       __m256d z = _mm256_set_pd(
           point(W, WL, j+1+M, bits), point(W, WL, j+1, bits),
           point(W, WL, j+M,   bits), point(W, WL, j,   bits));
