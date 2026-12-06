@@ -12,10 +12,15 @@ size_t fft_mul_length(size_t product_words);
 // word `from`; CT[0..from) is garbage. Cheaper than the whole product.
 void bigfloat_mul_middle(uint32_t *CT, size_t upto, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL, size_t from);
 
-// Below this size (AL*BL) schoolbook multiplication beats the FFT. Measured:
-// they meet at about 95x95 words, and Karatsuba is not faster than either of
-// them anywhere.
-#define FFT_THRESH 9000
+// Below this size (AL*BL) schoolbook multiplication (in 64 bit limbs) is used
+// instead of the FFT. On their own the two meet at about 270x270 words (and
+// with 64 words against a long operand, the schoolbook stays ahead to 120000),
+// but the FFT products of the binary splitting share transforms, so the
+// whole program is fastest a good deal lower: 25000 was best of 9000, 25000
+// and 70000, at 10M digits on one core.
+#ifndef FFT_THRESH
+#define FFT_THRESH 25000
+#endif
 
 // A number transformed once to be multiplied several times
 typedef struct {

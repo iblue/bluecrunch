@@ -301,6 +301,56 @@ void bigfloat_mul_middle(uint32_t *CT, size_t upto, uint32_t *AT, size_t AL, uin
   }
 }
 
+// The schoolbook product in limbs of 64 bits: a quarter of the multiplications,
+// and the carry runs through one add with carry per limb instead of a shift
+// and a mask per 32 bits. The operands are copied (a last odd word padded
+// with zero), on the stack as long as they are small.
+#define BASECASE64_STACK 4096 // limbs
+
+// CT (zeroed, CL words) gets the first CL words of the product
+static void _basecase_mul64(uint32_t *CT, size_t CL, const uint32_t *AT, size_t AL, const uint32_t *BT, size_t BL) {
+  size_t an = (AL + 1) / 2;
+  size_t bn = (BL + 1) / 2;
+  uint64_t stack[BASECASE64_STACK];
+  uint64_t *scratch = 2 * (an + bn) <= BASECASE64_STACK ? stack : (uint64_t*) xmalloc(2 * (an + bn) * sizeof(uint64_t));
+  uint64_t *a = scratch, *b = a + an, *c = b + bn;
+
+  a[an-1] = 0;
+  b[bn-1] = 0;
+  memcpy(a, AT, AL * sizeof(uint32_t));
+  memcpy(b, BT, BL * sizeof(uint32_t));
+
+  // Rows of the shorter operand
+  const uint64_t *rows = an <= bn ? a : b, *columns = an <= bn ? b : a;
+  size_t rn = an <= bn ? an : bn, cn = an <= bn ? bn : an;
+
+  uint64_t carry = 0;
+  for(size_t j = 0; j < cn; j++) { // first row: nothing to add
+    unsigned __int128 t = (unsigned __int128)rows[0] * columns[j] + carry;
+    c[j]  = (uint64_t)t;
+    carry = (uint64_t)(t >> 64);
+  }
+  c[cn] = carry;
+
+  for(size_t i = 1; i < rn; i++) {
+    uint64_t row = rows[i];
+    carry = 0;
+    for(size_t j = 0; j < cn; j++) {
+      unsigned __int128 t = (unsigned __int128)row * columns[j] + c[i+j] + carry;
+      c[i+j] = (uint64_t)t;
+      carry  = (uint64_t)(t >> 64);
+    }
+    c[i+cn] = carry;
+  }
+
+  size_t words = 2 * (an + bn);
+  memcpy(CT, c, (CL < words ? CL : words) * sizeof(uint32_t));
+
+  if(scratch != stack) {
+    free(scratch);
+  }
+}
+
 void _basecase_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *BT, size_t BL) {
   char inplaceOverride = (CT == AT || CT == BT);
 
@@ -321,30 +371,7 @@ void _basecase_mul(uint32_t *CT, size_t CL, uint32_t *AT, size_t AL, uint32_t *B
     return;
   }
 
-  for(size_t i=0;i<AL;i++) {
-    uint64_t carry = 0;
-    uint64_t value;
-    for(size_t j=0;j<BL;j++) {
-      value = CT[i+j];
-      value += (uint64_t) AT[i] * (uint64_t) BT[j];
-      value += carry;
-
-      carry  = value >> 32;
-      value &= 0xffffffff;
-      CT[i+j] = value;
-    }
-    for(size_t j=i+BL;j<CL;j++) {
-      if(carry == 0) {
-        break;
-      }
-      value = CT[j];
-      value += carry;
-
-      carry  = value >> 32;
-      value &= 0xffffffff;
-      CT[j] = value;
-    }
-  }
+  _basecase_mul64(CT, CL, AT, AL, BT, BL);
 }
 
 void debug_print(const char* name, uint32_t* T, size_t L) {
